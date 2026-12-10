@@ -1,0 +1,719 @@
+import type {
+  Bill,
+  Building,
+  ElectricityMeter,
+  Flat,
+  Floor,
+  JoinRequest,
+  Message,
+  Plan,
+  SubscriptionWithPlan,
+  Tenant,
+} from "@/data/types";
+import { isMoveOutRequest } from "@/data/types";
+import { supabase } from "@/lib/supabase";
+
+function code() {
+  return `BLD${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+// ── Buildings ──────────────────────────────────────────────
+
+export async function listOwnerBuildings(ownerId: string) {
+  const { data, error } = await supabase
+    .from("buildings")
+    .select("*")
+    .eq("owner_id", ownerId)
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as Building[];
+}
+
+export async function searchBuildings(query: string) {
+  const q = query.trim();
+  if (!q) return [] as Building[];
+  // Match web tenant search: server-side OR across name/address/city/code fields.
+  const pattern = `%${q.replace(/[%_,]/g, "")}%`;
+  const { data, error } = await supabase
+    .from("buildings")
+    .select("*")
+    .or(
+      [
+        `name.ilike.${pattern}`,
+        `address_line1.ilike.${pattern}`,
+        `city.ilike.${pattern}`,
+        `state.ilike.${pattern}`,
+        `postal_code.ilike.${pattern}`,
+        `building_code.ilike.${pattern}`,
+      ].join(","),
+    )
+    .limit(50);
+  if (error) {
+    // Fallback if PostgREST rejects the filter (special chars / RLS).
+    const { data: all, error: allErr } = await supabase.from("buildings").select("*").limit(100);
+    if (allErr) throw allErr;
+    const lower = q.toLowerCase();
+    return ((all ?? []) as Building[]).filter((b) =>
+      [b.name, b.address_line1, b.city, b.state, b.postal_code, b.building_code, b.address ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(lower),
+    );
+  }
+  return (data ?? []) as Building[];
+}
+
+export async function getBuilding(id: string) {
+  const { data, error } = await supabase.from("buildings").select("*").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return data as Building | null;
+}
+
+export async function createBuilding(input: {
+  owner_id: string;
+  name: string;
+  address_line1: string;
+  address_line2?: string | null;
+  city: string;
+  state: string;
+  postal_code: string;
+  country: string;
+  rate_per_unit: number;
+  building_code?: string;
+}) {
+  const { data, error } = await supabase
+    .from("buildings")
+    .insert({
+      ...input,
+      building_code: input.building_code ?? code(),
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as Building;
+}
+
+export async function floorsOfBuilding(buildingId: string) {
+  const { data, error } = await supabase
+    .from("floors")
+    .select("*")
+    .eq("building_id", buildingId)
+    .order("floor_number", { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as Floor[];
+}
+
+export async function createFloor(buildingId: string, floorNumber: number) {
+  const { data, error } = await supabase
+    .from("floors")
+    .insert({ building_id: buildingId, floor_number: floorNumber })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as Floor;
+}
+
+export async function flatsOfBuilding(buildingId: string) {
+  const floors = await floorsOfBuilding(buildingId);
+  const ids = floors.map((f) => f.id);
+  if (ids.length === 0) return [] as Flat[];
+  const { data, error } = await supabase.from("flats").select("*").in("floor_id", ids);
+  if (error) throw error;
+  return (data ?? []) as Flat[];
+}
+
+export async function vacantFlatsOfBuilding(buildingId: string) {
+  const flats = await flatsOfBuilding(buildingId);
+  return flats.filter((f) => f.status === "vacant");
+}
+
+export async function createFlat(floorId: string, flatNumber: string, rentAmount: number) {
+  const { data, error } = await supabase
+    .from("flats")
+    .insert({ floor_id: floorId, flat_number: flatNumber, rent_amount: rentAmount, status: "vacant" })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as Flat;
+}
+
+export async function getFlat(id: string) {
+  const { data, error } = await supabase.from("flats").select("*").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return data as Flat | null;
+}
+
+export async function buildingOfFlat(flatId: string | null | undefined) {
+  if (!flatId) return null;
+  const flat = await getFlat(flatId);
+  if (!flat) return null;
+  const { data: floor } = await supabase.from("floors").select("*").eq("id", flat.floor_id).maybeSingle();
+  if (!floor) return null;
+  return getBuilding((floor as Floor).building_id);
+}
+
+// ── Tenants / join ─────────────────────────────────────────
+
+export async function getActiveTenantForAuth(authUserId: string) {
+  const { data, error } = await supabase
+    .from("tenants")
+    .select("*")
+    .eq("auth_user_id", authUserId)
+    .eq("status", "active")
+    .not("flat_id", "is", null)
+    .maybeSingle();
+  if (error) throw error;
+  return data as Tenant | null;
+}
+
+export async function listTenantsForOwner(ownerId: string) {
+  const buildings = await listOwnerBuildings(ownerId);
+  const allFlats: Flat[] = [];
+  for (const b of buildings) {
+    allFlats.push(...(await flatsOfBuilding(b.id)));
+  }
+  const flatIds = allFlats.map((f) => f.id);
+  if (flatIds.length === 0) return [] as Tenant[];
+  const { data, error } = await supabase.from("tenants").select("*").in("flat_id", flatIds);
+  if (error) throw error;
+  return (data ?? []) as Tenant[];
+}
+
+export async function getTenant(id: string) {
+  const { data, error } = await supabase.from("tenants").select("*").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return data as Tenant | null;
+}
+
+export async function pendingJoinForAuth(authUserId: string) {
+  const { data, error } = await supabase
+    .from("join_requests")
+    .select("*")
+    .eq("tenant_auth_id", authUserId)
+    .eq("status", "pending")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  const rows = ((data ?? []) as JoinRequest[]).filter((r) => !isMoveOutRequest(r));
+  return rows[0] ?? null;
+}
+
+export async function latestJoinForAuth(authUserId: string) {
+  const { data, error } = await supabase
+    .from("join_requests")
+    .select("*")
+    .eq("tenant_auth_id", authUserId)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  const rows = ((data ?? []) as JoinRequest[]).filter((r) => !isMoveOutRequest(r));
+  return rows[0] ?? null;
+}
+
+export async function submitJoinRequest(input: {
+  tenant_auth_id: string;
+  building_id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  profession: string;
+  govt_id_url: string;
+}) {
+  const { data: existing } = await supabase
+    .from("join_requests")
+    .select("id")
+    .eq("tenant_auth_id", input.tenant_auth_id)
+    .eq("building_id", input.building_id)
+    .eq("status", "pending")
+    .maybeSingle();
+  if (existing) {
+    throw new Error("You already have a pending request for this building.");
+  }
+
+  const { data, error } = await supabase
+    .from("join_requests")
+    .insert({ ...input, status: "pending" })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as JoinRequest;
+}
+
+export async function pendingMoveOutForAuth(authUserId: string) {
+  const { data, error } = await supabase
+    .from("join_requests")
+    .select("*")
+    .eq("tenant_auth_id", authUserId)
+    .eq("status", "pending")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  const rows = ((data ?? []) as JoinRequest[]).filter((r) => isMoveOutRequest(r));
+  return rows[0] ?? null;
+}
+
+export async function listPendingJoinRequests(ownerId: string) {
+  const buildings = await listOwnerBuildings(ownerId);
+  const ids = buildings.map((b) => b.id);
+  if (ids.length === 0) return [] as JoinRequest[];
+  const { data, error } = await supabase
+    .from("join_requests")
+    .select("*")
+    .in("building_id", ids)
+    .eq("status", "pending")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as JoinRequest[]).filter((r) => !isMoveOutRequest(r));
+}
+
+export async function listMoveOutRequests(ownerId: string) {
+  const buildings = await listOwnerBuildings(ownerId);
+  const ids = buildings.map((b) => b.id);
+  if (ids.length === 0) return [] as JoinRequest[];
+  const { data, error } = await supabase
+    .from("join_requests")
+    .select("*")
+    .in("building_id", ids)
+    .eq("status", "pending")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return ((data ?? []) as JoinRequest[]).filter((r) => isMoveOutRequest(r));
+}
+
+export async function approveJoinRequest(requestId: string, flatId: string, rentAmount?: number) {
+  const { data: req, error: reqErr } = await supabase
+    .from("join_requests")
+    .select("*")
+    .eq("id", requestId)
+    .single();
+  if (reqErr) throw reqErr;
+  const request = req as JoinRequest;
+
+  const { data: existing } = await supabase
+    .from("tenants")
+    .select("*")
+    .eq("auth_user_id", request.tenant_auth_id)
+    .maybeSingle();
+
+  if (existing) {
+    const { error } = await supabase
+      .from("tenants")
+      .update({
+        flat_id: flatId,
+        status: "active",
+        full_name: request.full_name,
+        email: request.email,
+        phone: request.phone,
+        profession: request.profession,
+      })
+      .eq("id", (existing as Tenant).id);
+    if (error) throw error;
+  } else {
+    const { error } = await supabase.from("tenants").insert({
+      auth_user_id: request.tenant_auth_id,
+      flat_id: flatId,
+      full_name: request.full_name,
+      email: request.email,
+      phone: request.phone,
+      profession: request.profession,
+      status: "active",
+    });
+    if (error) throw error;
+  }
+
+  const flatPatch: { status: string; rent_amount?: number } = { status: "occupied" };
+  if (typeof rentAmount === "number" && Number.isFinite(rentAmount) && rentAmount >= 0) {
+    flatPatch.rent_amount = rentAmount;
+  }
+  const { error: flatErr } = await supabase.from("flats").update(flatPatch).eq("id", flatId);
+  if (flatErr) throw flatErr;
+
+  const { error: jrErr } = await supabase
+    .from("join_requests")
+    .update({ status: "approved" })
+    .eq("id", requestId);
+  if (jrErr) throw jrErr;
+}
+
+export async function rejectJoinRequest(requestId: string) {
+  const { error } = await supabase.from("join_requests").update({ status: "rejected" }).eq("id", requestId);
+  if (error) throw error;
+}
+
+export async function requestMoveOut(input: {
+  tenantAuthId: string;
+  buildingId: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  profession: string;
+  reason: string;
+}) {
+  const { data, error } = await supabase
+    .from("join_requests")
+    .insert({
+      tenant_auth_id: input.tenantAuthId,
+      building_id: input.buildingId,
+      full_name: input.full_name,
+      email: input.email,
+      phone: input.phone,
+      profession: input.profession,
+      govt_id_url: `move-out:${input.reason}`,
+      status: "pending",
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as JoinRequest;
+}
+
+export async function approveMoveOut(requestId: string, tenantId: string, flatId: string) {
+  const { error: tErr } = await supabase
+    .from("tenants")
+    .update({ flat_id: null, status: "moved_out" })
+    .eq("id", tenantId);
+  if (tErr) throw tErr;
+  const { error: fErr } = await supabase.from("flats").update({ status: "vacant" }).eq("id", flatId);
+  if (fErr) throw fErr;
+  const { error: jErr } = await supabase
+    .from("join_requests")
+    .update({ status: "approved" })
+    .eq("id", requestId);
+  if (jErr) throw jErr;
+}
+
+export async function rejectMoveOut(requestId: string) {
+  return rejectJoinRequest(requestId);
+}
+
+// ── Meters / bills ─────────────────────────────────────────
+
+export async function hasAnyReadingForFlat(flatId: string, submittedBy?: string) {
+  let q = supabase.from("electricity_meters").select("id").eq("flat_id", flatId).limit(1);
+  if (submittedBy) q = q.eq("submitted_by", submittedBy);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+
+export async function hasInitialReading(flatId: string) {
+  const { data, error } = await supabase
+    .from("electricity_meters")
+    .select("id")
+    .eq("flat_id", flatId)
+    .eq("reading_type", "initial")
+    .limit(1);
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+
+export async function previousReadingForFlat(flatId: string, currentMonthKey: string) {
+  // Exact web baseline: previous calendar month's monthly reading, else initial.
+  // Mirrors web reading/page.tsx prevMonthKey → initial fallback (no "latest != current" scan).
+  const [y, m] = currentMonthKey.split("-").map(Number);
+  const prev = new Date(y, m - 1 - 1, 1);
+  const prevKey = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}-01`;
+  const { data: prevMonthly } = await supabase
+    .from("electricity_meters")
+    .select("*")
+    .eq("flat_id", flatId)
+    .eq("reading_type", "monthly")
+    .eq("reading_month", prevKey)
+    .maybeSingle();
+  if (prevMonthly) return prevMonthly as ElectricityMeter;
+
+  const { data: initial } = await supabase
+    .from("electricity_meters")
+    .select("*")
+    .eq("flat_id", flatId)
+    .eq("reading_type", "initial")
+    .limit(1);
+  return (initial?.[0] as ElectricityMeter | undefined) ?? null;
+}
+
+/** This month's monthly reading row (already submitted?). Mirrors web `thisMonthRes`. */
+export async function thisMonthReadingForFlat(flatId: string, currentMonthKey: string) {
+  const { data, error } = await supabase
+    .from("electricity_meters")
+    .select("*")
+    .eq("flat_id", flatId)
+    .eq("reading_type", "monthly")
+    .eq("reading_month", currentMonthKey)
+    .maybeSingle();
+  if (error) throw error;
+  return data as ElectricityMeter | null;
+}
+
+/**
+ * Bill row for a month. Web stores `bills.month` as `YYYY-MM`;
+ * legacy mobile rows used `YYYY-MM-01`. Check both so neither is missed.
+ */
+export async function billForFlatMonth(flatId: string, monthKeyOrBillMonth: string) {
+  const billMonth = monthKeyOrBillMonth.slice(0, 7);
+  const legacy = `${billMonth}-01`;
+  const { data, error } = await supabase
+    .from("bills")
+    .select("*")
+    .eq("flat_id", flatId)
+    .in("month", [billMonth, legacy])
+    .maybeSingle();
+  if (error) throw error;
+  return data as Bill | null;
+}
+
+export async function submitInitialReading(input: {
+  flatId: string;
+  submittedBy: string;
+  readingValue: number;
+  photoUrl?: string | null;
+}) {
+  // Mirrors web onboarding: numeric value, photo path stored, reading_month null.
+  const val = Number(input.readingValue);
+  if (!Number.isFinite(val) || val < 0) throw new Error("Please enter a valid meter reading");
+  const { data, error } = await supabase
+    .from("electricity_meters")
+    .insert({
+      flat_id: input.flatId,
+      reading_value: val,
+      reading_photo_url: input.photoUrl ?? null,
+      submitted_by: input.submittedBy,
+      submitted_at: new Date().toISOString(),
+      reading_type: "initial",
+      reading_month: null,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as ElectricityMeter;
+}
+
+export async function submitMonthlyReading(input: {
+  flatId: string;
+  submittedBy: string;
+  readingValue: number;
+  month: string;
+  photoUrl?: string | null;
+}) {
+  // Exact web flow (tenant-dashboard/reading/page.tsx onSubmit):
+  // 1. round to 2 decimals, validate >= baseline (prev-month monthly else initial)
+  // 2. upsert monthly reading (update this-month row on re-upload, else insert)
+  // 3. create locked bill if none, or recalc + relock if unlocked. No Math.round on charge.
+  // 4. rollback inserted reading on bill failure (photo cleanup happens in UI/storage layer).
+  const newVal = parseFloat(Number(input.readingValue).toFixed(2));
+  if (!Number.isFinite(newVal)) throw new Error("Please enter a valid meter reading");
+  const prev = await previousReadingForFlat(input.flatId, input.month);
+  const prevVal = prev?.reading_value ?? 0;
+  if (newVal < prevVal) {
+    throw new Error(`Reading cannot be lower than the previous reading (${prevVal} kWh)`);
+  }
+  if (!input.photoUrl) throw new Error("Please attach a meter photo before submitting");
+
+  const building = await buildingOfFlat(input.flatId);
+  const rate = building?.rate_per_unit ?? 0;
+  const flat = await getFlat(input.flatId);
+  const rent = flat?.rent_amount ?? 0;
+  const units = newVal - prevVal;
+  const charge = units * rate;
+  const total = rent + charge;
+  const billMonth = input.month.slice(0, 7); // web: YYYY-MM
+
+  const { data: thisMonth } = await supabase
+    .from("electricity_meters")
+    .select("id")
+    .eq("flat_id", input.flatId)
+    .eq("reading_type", "monthly")
+    .eq("reading_month", input.month)
+    .maybeSingle();
+
+  let insertedReadingId: string | null = null;
+  let meter: ElectricityMeter;
+  if ((thisMonth as { id: string } | null)?.id) {
+    const { data, error: mErr } = await supabase
+      .from("electricity_meters")
+      .update({
+        reading_value: newVal,
+        reading_photo_url: input.photoUrl,
+        submitted_by: input.submittedBy,
+        submitted_at: new Date().toISOString(),
+      })
+      .eq("id", (thisMonth as { id: string }).id)
+      .select("*")
+      .single();
+    if (mErr) throw new Error(`Reading update failed: ${mErr.message}`);
+    meter = data as ElectricityMeter;
+  } else {
+    const { data, error: mErr } = await supabase
+      .from("electricity_meters")
+      .insert({
+        flat_id: input.flatId,
+        reading_value: newVal,
+        reading_photo_url: input.photoUrl,
+        submitted_by: input.submittedBy,
+        submitted_at: new Date().toISOString(),
+        reading_type: "monthly",
+        reading_month: input.month,
+      })
+      .select("*")
+      .single();
+    if (mErr) throw new Error(`Reading save failed: ${mErr.message}`);
+    meter = data as ElectricityMeter;
+    insertedReadingId = meter.id;
+  }
+
+  try {
+    const { data: tenant } = await supabase
+      .from("tenants")
+      .select("*")
+      .eq("flat_id", input.flatId)
+      .eq("status", "active")
+      .maybeSingle();
+
+    if (tenant) {
+      const existing = await billForFlatMonth(input.flatId, input.month);
+
+      // Production `bills` has no `units` column — charge encodes consumption.
+      if (!existing) {
+        const { error: bErr } = await supabase.from("bills").insert({
+          flat_id: input.flatId,
+          tenant_id: (tenant as Tenant).id,
+          month: billMonth,
+          rent_amount: rent,
+          electricity_charge: charge,
+          total_amount: total,
+          status: "pending",
+          payment_method: "manual",
+          razorpay_payment_id: null,
+          is_locked: true,
+        });
+        if (bErr) throw new Error(`Bill creation failed: ${bErr.message}`);
+      } else if (!(existing as Bill).is_locked) {
+        const { error: bErr } = await supabase
+          .from("bills")
+          .update({ electricity_charge: charge, total_amount: total, is_locked: true })
+          .eq("id", (existing as Bill).id);
+        if (bErr) throw new Error(`Bill update failed: ${bErr.message}`);
+      }
+    }
+  } catch (e) {
+    if (insertedReadingId) {
+      await supabase.from("electricity_meters").delete().eq("id", insertedReadingId);
+    }
+    throw e;
+  }
+
+  return meter as ElectricityMeter;
+}
+
+export async function billsOfTenant(tenantId: string) {
+  const { data, error } = await supabase
+    .from("bills")
+    .select("*")
+    .eq("tenant_id", tenantId)
+    .order("month", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as Bill[];
+}
+
+export async function markBillPaid(billId: string, method: "manual" | "razorpay" = "manual") {
+  const { error } = await supabase
+    .from("bills")
+    .update({
+      status: "paid",
+      payment_method: method,
+      razorpay_payment_id: method === "razorpay" ? `pay_local_${Date.now()}` : null,
+    })
+    .eq("id", billId);
+  if (error) throw error;
+}
+
+export async function lockBill(billId: string) {
+  const { error } = await supabase.from("bills").update({ is_locked: true }).eq("id", billId);
+  if (error) throw error;
+}
+
+export async function listOwnerBills(ownerId: string, month?: string) {
+  const buildings = await listOwnerBuildings(ownerId);
+  const flats: Flat[] = [];
+  for (const b of buildings) flats.push(...(await flatsOfBuilding(b.id)));
+  const flatIds = flats.map((f) => f.id);
+  if (flatIds.length === 0) return [] as Bill[];
+  let q = supabase.from("bills").select("*").in("flat_id", flatIds);
+  if (month) {
+    // Web uses YYYY-MM, legacy mobile used YYYY-MM-01. Match both.
+    const billMonth = month.slice(0, 7);
+    q = q.in("month", [billMonth, `${billMonth}-01`]);
+  }
+  const { data, error } = await q.order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as Bill[];
+}
+
+// ── Messages ───────────────────────────────────────────────
+// Production schema (cross-checked OpenAPI) has NO `messages` table yet.
+// Web types reference it; until you add the table, these are safe no-ops.
+
+export const MESSAGES_TABLE_AVAILABLE = false;
+
+export async function messagesForBuilding(_buildingId: string): Promise<Message[]> {
+  return [];
+}
+
+export async function threadWithUser(
+  _buildingId: string,
+  _otherAuthId: string,
+  _selfId: string,
+): Promise<Message[]> {
+  return [];
+}
+
+export async function sendMessage(_input: {
+  sender_id: string;
+  sender_name: string;
+  recipient_id: string | null;
+  building_id: string;
+  content: string;
+  is_broadcast?: boolean;
+}): Promise<Message> {
+  throw new Error(
+    "Messages are not in the production database yet. Add a public.messages table (matching the web app) to enable chat.",
+  );
+}
+
+export async function markMessagesRead(_ids: string[]) {
+  return;
+}
+
+// ── Plans (read-only) ──────────────────────────────────────
+
+export async function listActivePlans() {
+  const { data, error } = await supabase
+    .from("plans")
+    .select("*")
+    .eq("is_active", true)
+    .order("display_order", { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as Plan[];
+}
+
+export async function currentSubscription(ownerId: string) {
+  const { data, error } = await supabase
+    .from("subscriptions")
+    .select("*, plan:plans(*)")
+    .eq("owner_id", ownerId)
+    .order("created_at", { ascending: false })
+    .limit(10);
+  if (error) throw error;
+  const rows = (data ?? []) as SubscriptionWithPlan[];
+  // Prefer access-granting statuses (web SUBSCRIPTION_ACCESS_STATUSES), then any row.
+  return (
+    rows.find((r) => ["active", "authenticated"].includes(String(r.status).toLowerCase())) ??
+    rows.find((r) => ["pending", "created"].includes(String(r.status).toLowerCase())) ??
+    rows[0] ??
+    null
+  );
+}
+
+export async function updateProfileFields(
+  userId: string,
+  patch: Partial<{ full_name: string; email: string | null; avatar_url: string | null }>,
+) {
+  const { error } = await supabase.from("user_profiles").update(patch).eq("id", userId);
+  if (error) throw error;
+}
