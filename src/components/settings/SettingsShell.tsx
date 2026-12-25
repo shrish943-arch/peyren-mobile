@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useState, useRef } from "react";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import {
   ArrowLeft,
@@ -18,10 +18,11 @@ import {
   User,
 } from "lucide-react-native";
 import { ClayBadge, ClaySurface } from "@/components/clay/clay";
+import { Screen } from "@/components/clay/shell";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AboutSettings,
   BillingSettings,
-  formatPhoneDisplay,
   NotificationSettings,
   PreferenceSettings,
   ProfileSettings,
@@ -29,6 +30,7 @@ import {
   SupportSettings,
   usePlanBadge,
 } from "@/components/settings/sections";
+import { formatPhoneDisplay } from "@/lib/format";
 import type { UserRole } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
@@ -135,13 +137,35 @@ export function SettingsShell({ role }: { role: UserRole }) {
   const router = useRouter();
   const { colors } = useAppState();
   const { profile, signOut } = useAuth();
+  const insets = useSafeAreaInsets();
   const [section, setSection] = useState<SettingsSection>("profile");
   const [home, setHome] = useState(true);
   const livePlanBadge = usePlanBadge();
   const planBadge = role === "owner" ? livePlanBadge : null;
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Refs for layout measurement
+  const rootRef = useRef<View>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  const headerRef = useRef<View>(null);
+  const profileCardRef = useRef<View>(null);
+  const primaryGroupRef = useRef<View>(null);
+  const secondaryGroupRef = useRef<View>(null);
+  const logoutCardRef = useRef<View>(null);
+  const footerRef = useRef<View>(null);
+  const sectionHeaderRef = useRef<View>(null);
+  const sectionScrollRef = useRef<ScrollView>(null);
+  const sectionBodyRef = useRef<View>(null);
 
   const primary = PRIMARY.filter((item) => !item.ownerOnly || role === "owner");
   const phoneDisplay = formatPhoneDisplay(profile?.phone);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    // Settings don't have server data to refresh, but we can trigger a profile reload
+    // by navigating back to home which will re-fetch auth state
+    setTimeout(() => setRefreshing(false), 500);
+  }, []);
   const emailDisplay = profile?.email;
   const displayName = profile?.full_name ?? "Peyren";
 
@@ -207,80 +231,97 @@ export function SettingsShell({ role }: { role: UserRole }) {
 
   if (!home) {
     return (
-      <View style={[styles.fill, { backgroundColor: colors.background }]}>
-        <View style={[styles.sectionHeader, { backgroundColor: colors.card, borderBottomColor: colors.border }]}>
-          <Pressable onPress={() => setHome(true)} style={styles.backBtn} accessibilityLabel="Back to settings">
-            <ArrowLeft size={20} color={colors.foreground} />
-          </Pressable>
-          <Text style={[styles.sectionHeaderTitle, { color: colors.foreground }]} numberOfLines={1}>
-            {LABELS[section]}
-          </Text>
-        </View>
-        <ScrollView contentContainerStyle={styles.sectionBody} showsVerticalScrollIndicator={false}>
-          {sectionContent}
-        </ScrollView>
-      </View>
+      <ScrollView style={{ flex: 1, backgroundColor: colors.background }} showsVerticalScrollIndicator={false}>
+        <Screen>
+          <View ref={rootRef} style={styles.fill}>
+            <View ref={sectionHeaderRef} style={[styles.sectionHeader, { backgroundColor: colors.card, borderBottomColor: colors.border, paddingTop: insets.top }]}>
+              <Pressable onPress={() => setHome(true)} style={styles.backBtn} accessibilityLabel="Back to settings">
+                <ArrowLeft size={20} color={colors.foreground} />
+              </Pressable>
+              <Text style={[styles.sectionHeaderTitle, { color: colors.foreground }]} numberOfLines={1}>
+                {LABELS[section]}
+              </Text>
+            </View>
+            <ScrollView ref={sectionScrollRef} contentContainerStyle={styles.sectionBody} showsVerticalScrollIndicator={false}>
+              <View ref={sectionBodyRef}>{sectionContent}</View>
+            </ScrollView>
+          </View>
+        </Screen>
+      </ScrollView>
     );
   }
 
   return (
-    <ScrollView
-      style={[styles.fill, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.homeBody}
-      showsVerticalScrollIndicator={false}
-    >
-      <View style={styles.homeHeader}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={[styles.homeTitle, { color: colors.foreground }]}>Settings</Text>
-          <Text style={[styles.homeSub, { color: colors.mutedForeground }]}>
-            Manage your account and preferences
-          </Text>
-        </View>
-        <View style={styles.settingsGlyphWrap}>
-          <View style={[styles.settingsGlyphBg, { backgroundColor: colors.primary + "1A" }]} />
-          <Settings size={26} color={colors.primary} strokeWidth={1.75} />
-          <Sparkles size={12} color={colors.primary} style={styles.sparkle} />
-        </View>
-      </View>
-
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-          <ClaySurface surface="primary" radius={28} style={styles.avatar}>
-            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 18, color: colors.primaryForeground }}>
-              {initials(displayName)}
-            </Text>
-          </ClaySurface>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      {/* Fixed Header - stays at top below status bar */}
+      <View style={[styles.fixedHeader, { paddingTop: insets.top + 34, backgroundColor: colors.background }]}>
+        <View style={styles.homeHeader}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <Text style={[styles.profileName, { color: colors.foreground }]} numberOfLines={1}>
-                {displayName}
-              </Text>
-              <ClayBadge tone="accent">{role}</ClayBadge>
-            </View>
-            {emailDisplay ? (
-              <View style={styles.metaRow}>
-                <Mail size={12} color={colors.mutedForeground} />
-                <Text style={[styles.rowHint, { color: colors.mutedForeground, flex: 1 }]} numberOfLines={1}>
-                  {emailDisplay}
-                </Text>
-              </View>
-            ) : null}
-            {phoneDisplay ? (
-              <View style={styles.metaRow}>
-                <Phone size={12} color={colors.mutedForeground} />
-                <Text style={[styles.rowHint, { color: colors.mutedForeground, flex: 1 }]} numberOfLines={1}>
-                  {phoneDisplay}
-                </Text>
-              </View>
-            ) : null}
+            <Text style={[styles.homeTitle, { color: colors.foreground }]}>Settings</Text>
+            <Text style={[styles.homeSub, { color: colors.mutedForeground }]}>
+              Manage your account and preferences
+            </Text>
+          </View>
+          <View style={styles.settingsGlyphWrap}>
+            <View style={[styles.settingsGlyphBg, { backgroundColor: colors.primary + "1A" }]} />
+            <Settings size={26} color={colors.primary} strokeWidth={1.75} />
+            <Sparkles size={12} color={colors.primary} style={styles.sparkle} />
           </View>
         </View>
       </View>
 
-      <View style={[styles.group, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        {primary.map((item, index) =>
-          renderRow(item, {
-            showDivider: index > 0,
+      {/* Scrollable Content */}
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[colors.primary]}
+            progressBackgroundColor={colors.background}
+          />
+        }
+      >
+        <View ref={profileCardRef} style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+            <ClaySurface surface="primary" radius={28} style={styles.avatar}>
+              <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 18, color: colors.primaryForeground }}>
+                {initials(displayName)}
+              </Text>
+            </ClaySurface>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <Text style={[styles.profileName, { color: colors.foreground }]} numberOfLines={1}>
+                  {displayName}
+                </Text>
+                <ClayBadge tone="accent">{role}</ClayBadge>
+              </View>
+              {emailDisplay ? (
+                <View style={styles.metaRow}>
+                  <Mail size={12} color={colors.mutedForeground} />
+                  <Text style={[styles.rowHint, { color: colors.mutedForeground, flex: 1 }]} numberOfLines={1}>
+                    {emailDisplay}
+                  </Text>
+                </View>
+              ) : null}
+              {phoneDisplay ? (
+                <View style={styles.metaRow}>
+                  <Phone size={12} color={colors.mutedForeground} />
+                  <Text style={[styles.rowHint, { color: colors.mutedForeground, flex: 1 }]} numberOfLines={1}>
+                    {phoneDisplay}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
+        </View>
+
+        <View ref={primaryGroupRef} style={[styles.group, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          {primary.map((item, index) =>
+            renderRow(item, {
+              showDivider: index > 0,
             trailing:
               item.key === "billing" && planBadge ? (
                 <View style={styles.planTrail}>
@@ -298,11 +339,11 @@ export function SettingsShell({ role }: { role: UserRole }) {
         )}
       </View>
 
-      <View style={[styles.group, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View ref={secondaryGroupRef} style={[styles.group, { backgroundColor: colors.card, borderColor: colors.border }]}>
         {SECONDARY.map((item, index) => renderRow(item, { showDivider: index > 0 }))}
       </View>
 
-      <View style={[styles.logoutCard, { backgroundColor: "#FFF1F2", borderColor: "#FECDD3" }]}>
+      <View ref={logoutCardRef} style={[styles.logoutCard, { backgroundColor: "#FFF1F2", borderColor: "#FECDD3" }]}>
         <Pressable onPress={handleLogout} style={styles.row}>
           <View style={[styles.rowIcon, { backgroundColor: "#F43F5E1A" }]}>
             <LogOut size={18} color="#E11D48" />
@@ -311,7 +352,7 @@ export function SettingsShell({ role }: { role: UserRole }) {
         </Pressable>
       </View>
 
-      <View style={styles.footer}>
+      <View ref={footerRef} style={styles.footer}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 6 }}>
           <ClaySurface surface="primary" radius={8} style={{ width: 22, height: 22, alignItems: "center", justifyContent: "center" }}>
             <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 11, color: colors.primaryForeground }}>P</Text>
@@ -323,26 +364,45 @@ export function SettingsShell({ role }: { role: UserRole }) {
         </Text>
       </View>
     </ScrollView>
+  </View>
   );
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1 },
-  homeBody: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 32 },
+  fill: { flex: 1, width: "100%", maxWidth: "100%" },
+  homeBody: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 32, width: "100%", maxWidth: "100%" },
   homeHeader: {
     flexDirection: "row",
     alignItems: "flex-start",
     justifyContent: "space-between",
     gap: 12,
     marginBottom: 20,
+    width: "100%",
+    maxWidth: "100%",
   },
-  homeTitle: { fontFamily: "Baloo2_800ExtraBold", fontSize: 28, lineHeight: 32 },
-  homeSub: { fontFamily: "Nunito_500Medium", fontSize: 13, marginTop: 6 },
+  homeTitle: { fontFamily: "Baloo2_800ExtraBold", fontSize: 28, lineHeight: 32, flexShrink: 1, minWidth: 0 },
+  homeSub: { fontFamily: "Nunito_500Medium", fontSize: 13, marginTop: 6, flexShrink: 1, minWidth: 0 },
+  fixedHeader: {
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 100, // Space for bottom navigation
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
+  },
   settingsGlyphWrap: {
     width: 48,
     height: 48,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   settingsGlyphBg: {
     ...StyleSheet.absoluteFill,
@@ -354,28 +414,40 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     padding: 16,
     marginBottom: 14,
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
   },
   group: {
     borderWidth: 1,
     borderRadius: 20,
     overflow: "hidden",
     marginBottom: 14,
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
   },
   logoutCard: {
     borderWidth: 1,
     borderRadius: 20,
     overflow: "hidden",
     marginBottom: 16,
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
   },
-  avatar: { width: 56, height: 56, alignItems: "center", justifyContent: "center" },
-  profileName: { fontFamily: "Nunito_800ExtraBold", fontSize: 16 },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6 },
+  avatar: { width: 56, height: 56, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  profileName: { fontFamily: "Nunito_800ExtraBold", fontSize: 16, flexShrink: 1, minWidth: 0 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6, width: "100%", maxWidth: "100%" },
   row: {
     flexDirection: "row",
     alignItems: "center",
     gap: 14,
     paddingHorizontal: 16,
     paddingVertical: 14,
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
   },
   rowIcon: {
     width: 40,
@@ -383,16 +455,17 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
-  rowTitle: { fontFamily: "Nunito_700Bold", fontSize: 15 },
-  rowHint: { fontFamily: "Nunito_500Medium", fontSize: 12, marginTop: 2 },
-  planTrail: { alignItems: "flex-end", marginRight: 4, gap: 2 },
+  rowTitle: { fontFamily: "Nunito_700Bold", fontSize: 15, flexShrink: 1, minWidth: 0 },
+  rowHint: { fontFamily: "Nunito_500Medium", fontSize: 12, marginTop: 2, flexShrink: 1, minWidth: 0 },
+  planTrail: { alignItems: "flex-end", marginRight: 4, gap: 2, flexShrink: 0 },
   planPill: {
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
   },
-  footer: { alignItems: "center", paddingTop: 8, paddingBottom: 8 },
+  footer: { alignItems: "center", paddingTop: 8, paddingBottom: 8, width: "100%", maxWidth: "100%" },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -400,13 +473,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
   },
-  backBtn: { padding: 10, borderRadius: 12 },
+  backBtn: { padding: 10, borderRadius: 12, flexShrink: 0 },
   sectionHeaderTitle: {
     flex: 1,
     fontFamily: "Nunito_800ExtraBold",
     fontSize: 16,
     paddingRight: 10,
+    minWidth: 0,
   },
-  sectionBody: { padding: 16, paddingBottom: 40 },
+  sectionBody: { padding: 16, paddingBottom: 40, width: "100%", maxWidth: "100%", boxSizing: "border-box" },
 });

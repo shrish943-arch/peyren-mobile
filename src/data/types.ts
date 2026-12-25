@@ -10,6 +10,15 @@ export type JoinRequestStatus = "pending" | "approved" | "rejected";
 export type BillStatus = "pending" | "paid";
 export type PaymentMethod = "manual" | "razorpay";
 export type ReadingType = "initial" | "monthly";
+export type ReadingStatus = "submitted" | "missed" | "corrected";
+export type CorrectionStatus = "pending" | "submitted" | "approved" | "rejected";
+export interface ReadingWindowStatus {
+  status: "before_window" | "window_open" | "grace_period" | "closed" | "submitted" | "missed";
+  window_start: string;
+  window_end: string;
+  grace_end: string;
+  message: string;
+}
 export type BillingInterval = "monthly" | "yearly";
 
 export const MOVE_OUT_REQUEST_PREFIX = "move-out:";
@@ -44,6 +53,7 @@ export interface Building {
   address?: string | null;
   rate_per_unit: number;
   building_code: string;
+  reading_deadline_day: number;
   created_at: string;
 }
 
@@ -88,6 +98,20 @@ export interface JoinRequest {
   created_at: string;
 }
 
+export interface ReadingCorrection {
+  id: string;
+  bill_id: string;
+  original_reading_id: string;
+  corrected_reading_id: string | null;
+  requested_by: string;
+  reason: string;
+  status: CorrectionStatus;
+  requested_at: string;
+  submitted_at: string | null;
+  resolved_at: string | null;
+  resolved_by: string | null;
+}
+
 export interface ElectricityMeter {
   id: string;
   flat_id: string;
@@ -97,6 +121,7 @@ export interface ElectricityMeter {
   submitted_at: string;
   reading_type: ReadingType;
   reading_month: string | null;
+  reading_status: ReadingStatus;
 }
 
 export interface Bill {
@@ -112,6 +137,9 @@ export interface Bill {
   payment_method: PaymentMethod;
   razorpay_payment_id: string | null;
   is_locked: boolean;
+  is_immutable: boolean;
+  billing_months_covered: string[];
+  last_billed_reading_id: string | null;
   created_at: string;
 }
 
@@ -304,6 +332,12 @@ export type Database = {
           updated_at?: string;
         };
         Update: Partial<Omit<SubscriptionPayment, "id" | "created_at">>;
+        Relationships: Rel[];
+      };
+      reading_corrections: {
+        Row: ReadingCorrection;
+        Insert: Omit<ReadingCorrection, "id" | "requested_at"> & { id?: string; requested_at?: string };
+        Update: Partial<Omit<ReadingCorrection, "id" | "requested_at">>;
         Relationships: Rel[];
       };
     };

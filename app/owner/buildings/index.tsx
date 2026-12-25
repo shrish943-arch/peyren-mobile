@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Building2, MapPin, Plus } from "lucide-react-native";
 import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ScreenTitle } from "@/components/clay/clay";
@@ -26,10 +26,11 @@ export default function BuildingsScreen() {
   const [city, setCity] = useState("");
   const [postalCode, setPostalCode] = useState("");
   const [rate, setRate] = useState("9.5");
+  const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     if (!user) return;
-    setLoading(true);
+    if (!isRefresh) setLoading(true);
     try {
       const blds = await db.listOwnerBuildings(user.id);
       setBuildings(blds);
@@ -42,11 +43,17 @@ export default function BuildingsScreen() {
       setFlatsByBuilding(flatsMap);
       setFloorsByBuilding(floorsMap);
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [user]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    load(true);
+  }, [load]);
 
   useEffect(() => {
     load();
@@ -97,14 +104,27 @@ export default function BuildingsScreen() {
   }
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.background }}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[colors.primary]}
+          progressBackgroundColor={colors.background}
+        />
+      }
+    >
       <TopBar title="Buildings" subtitle="Portfolio" />
       <Screen>
         <ScreenTitle title="Your buildings" subtitle="Tap a building for floors and flats" />
         {buildings.map((b) => {
           const flats = flatsByBuilding[b.id] ?? [];
           const occupied = flats.filter((f) => f.status === "occupied").length;
-          const monthlyRent = flats.reduce((a, f) => a + f.rent_amount, 0);
+          // Rent roll = filled (occupied) flats only — no estimated rent from vacant flats.
+          const monthlyRent = flats
+            .filter((f) => f.status === "occupied")
+            .reduce((a, f) => a + f.rent_amount, 0);
           return (
             <Pressable key={b.id} onPress={() => router.push(`/owner/buildings/${b.id}`)}>
               <ClayCard>

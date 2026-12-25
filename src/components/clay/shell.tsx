@@ -67,7 +67,7 @@ export function TopBar({ title, subtitle }: { title: string; subtitle?: string }
 }
 
 export function Screen({ children }: { children: React.ReactNode }) {
-  return <View style={styles.screen}>{children}</View>;
+  return <View style={[styles.screen, { width: "100%", maxWidth: "100%" }]}>{children}</View>;
 }
 
 export function BottomDock({ items }: { items: TabItem[] }) {

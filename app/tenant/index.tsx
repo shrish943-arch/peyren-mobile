@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
-import { CalendarDays, LogOut, MessageCircle, Receipt, Zap } from "lucide-react-native";
+import { CalendarDays, Home, LogOut, MessageCircle, Receipt, Zap } from "lucide-react-native";
 import { AreaTrend } from "@/components/charts";
 import { BtnLabel, ClayBadge, ClayButton, ClayCard, IconWell } from "@/components/clay/clay";
 import { Screen, TopBar } from "@/components/clay/shell";
-import type { Bill } from "@/data/types";
+import type { Bill, Flat } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import * as db from "@/lib/db";
+import { supabase } from "@/lib/supabase";
 import { useTenantSelf } from "@/lib/flow-gates";
 import { inr, monthLabel, monthShort } from "@/lib/format";
 
@@ -21,14 +22,17 @@ export default function TenantHome() {
   const [bills, setBills] = useState<Bill[]>([]);
   const [leavePending, setLeavePending] = useState(false);
   const [loadingBills, setLoadingBills] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [floorNumber, setFloorNumber] = useState<number | null>(null);
+  const [loadingFloor, setLoadingFloor] = useState(true);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     if (!tenant || !user) {
       setBills([]);
       setLoadingBills(false);
       return;
     }
-    setLoadingBills(true);
+    if (!isRefresh) setLoadingBills(true);
     try {
       const [mine, pendingMove] = await Promise.all([
         db.billsOfTenant(tenant.id),
@@ -37,11 +41,42 @@ export default function TenantHome() {
       setBills(mine);
       setLeavePending(Boolean(pendingMove));
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoadingBills(false);
+      setRefreshing(false);
     }
   }, [tenant, user]);
+
+  // Fetch floor number for the flat
+  useEffect(() => {
+    if (!flat) {
+      setFloorNumber(null);
+      setLoadingFloor(false);
+      return;
+    }
+    setLoadingFloor(true);
+    (async () => {
+      try {
+        const { data: floor } = await supabase
+          .from("floors")
+          .select("floor_number")
+          .eq("id", flat.floor_id)
+          .maybeSingle();
+        setFloorNumber(floor?.floor_number ?? null);
+      } catch (e) {
+        if (__DEV__) console.warn("[TenantHome] floor fetch failed", e);
+        setFloorNumber(null);
+      } finally {
+        setLoadingFloor(false);
+      }
+    })();
+  }, [flat]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    load(true);
+  }, [load]);
 
   useEffect(() => {
     load();
@@ -93,103 +128,72 @@ export default function TenantHome() {
   }
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.background }}>
-      <TopBar title={`Hi, ${tenant.full_name.split(" ")[0]}`} subtitle={`${building.name} · Flat ${flat.flat_number}`} />
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[colors.primary]}
+          progressBackgroundColor={colors.background}
+        />
+      }
+    >
+      <TopBar title={`Hi, ${tenant.full_name.split(" ")[0]}`} subtitle="Tenant Dashboard" />
       <Screen>
-        {current ? (
-          <ClayCard primary>
-            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-              <View>
-                <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, letterSpacing: 1.1, textTransform: "uppercase", color: colors.primaryForeground, opacity: 0.85 }}>
-                  {monthLabel(current.month)} bill
-                </Text>
-                <Text style={{ marginTop: 8, fontFamily: "Baloo2_800ExtraBold", fontSize: 36, color: colors.primaryForeground }}>
-                  {inr(current.total_amount)}
-                </Text>
-              </View>
-              <ClayBadge tone={current.status === "paid" ? "success" : "warning"}>{current.status === "paid" ? "Paid" : "Due"}</ClayBadge>
-            </View>
-            <View style={{ flexDirection: "row", gap: 12, marginTop: 18 }}>
-              <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.1)", borderRadius: 16, padding: 12 }}>
-                <Text style={{ color: colors.primaryForeground, opacity: 0.8 }}>Rent</Text>
-                <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.primaryForeground }}>{inr(current.rent_amount)}</Text>
-              </View>
-              <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.1)", borderRadius: 16, padding: 12 }}>
-                <Text style={{ color: colors.primaryForeground, opacity: 0.8 }}>Electricity</Text>
-                <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.primaryForeground }}>{inr(current.electricity_charge)}</Text>
-              </View>
-            </View>
-            {current.status === "pending" ? (
-              <View style={{ marginTop: 16 }}>
-                <ClayButton
-                  size="lg"
-                  onPress={async () => {
-                    try {
-                      await db.markBillPaid(current.id, "manual");
-                      await load();
-                    } catch (e) {
-                      Alert.alert("Payment failed", e instanceof Error ? e.message : "Try again");
-                    }
-                  }}
-                >
-                  <BtnLabel color={colors.primary}>Mark as paid (manual)</BtnLabel>
-                </ClayButton>
-              </View>
-            ) : null}
-          </ClayCard>
-        ) : (
-          <ClayCard>
-            <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>No bills yet</Text>
-            <Text style={{ marginTop: 6, fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>
-              Submit a monthly reading to generate your first bill.
-            </Text>
-          </ClayCard>
-        )}
-
-        {current ? (
-          <View style={{ flexDirection: "row", gap: 12 }}>
-            <View style={{ flex: 1 }}>
-              <ClayCard>
-                <Zap size={18} color={colors.primary} />
-                <Text style={{ marginTop: 10, fontFamily: "Baloo2_800ExtraBold", fontSize: 22, color: colors.foreground }}>{current.units ?? 0}</Text>
-                <Text style={{ fontFamily: "Nunito_700Bold", fontSize: 12, color: colors.mutedForeground }}>units this month</Text>
-              </ClayCard>
+        {/* Property Details Card - Top Section */}
+        <ClayCard style={{ marginBottom: 16 }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 14 }}>
+            <View style={{ marginTop: 2 }}>
+              <IconWell>
+                <Home size={24} color={colors.primary} />
+              </IconWell>
             </View>
             <View style={{ flex: 1 }}>
-              <ClayCard>
-                <CalendarDays size={18} color={colors.accent} />
-                <Text style={{ marginTop: 10, fontFamily: "Baloo2_800ExtraBold", fontSize: 22, color: colors.foreground }}>
-                  {new Date(current.month).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+              <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 28, color: colors.foreground }}>
+                Flat {flat.flat_number}
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 6 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Text style={{ fontFamily: "Nunito_700Bold", fontSize: 14, color: colors.mutedForeground }}>Floor</Text>
+                  <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 14, color: colors.foreground }}>
+                    {floorNumber !== null ? floorNumber : loadingFloor ? "—" : "—"}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Text style={{ fontFamily: "Nunito_700Bold", fontSize: 14, color: colors.mutedForeground }}>{building.name}</Text>
+                </View>
+              </View>
+              {(building.address_line1 || building.city || building.state) && (
+                <Text style={{ marginTop: 8, fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.mutedForeground, lineHeight: 18 }}>
+                  {building.address_line1}
+                  {building.city && `, ${building.city}`}
+                  {building.state && `, ${building.state}`}
+                  {building.postal_code && ` ${building.postal_code}`}
                 </Text>
-                <Text style={{ fontFamily: "Nunito_700Bold", fontSize: 12, color: colors.mutedForeground }}>bill month</Text>
-              </ClayCard>
+              )}
             </View>
           </View>
-        ) : null}
+        </ClayCard>
 
-        {usageTrend.length > 0 ? (
-          <ClayCard>
-            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Electricity trend</Text>
-            <AreaTrend data={usageTrend} />
-          </ClayCard>
-        ) : null}
-
-        <View style={{ flexDirection: "row", gap: 12 }}>
+        {/* Main Actions - Directly below property details */}
+        <View style={{ flexDirection: "row", gap: 12, marginBottom: 16 }}>
           <Pressable style={{ flex: 1 }} onPress={() => router.push("/tenant/reading")}>
             <ClayCard>
-              <Zap size={18} color={colors.primary} />
-              <Text style={{ marginTop: 10, fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>Submit reading</Text>
+              <Zap size={22} color={colors.primary} />
+              <Text style={{ marginTop: 10, fontFamily: "Nunito_800ExtraBold", fontSize: 15, color: colors.foreground }}>Submit Reading</Text>
             </ClayCard>
           </Pressable>
           <Pressable style={{ flex: 1 }} onPress={() => router.push("/tenant/messages")}>
             <ClayCard>
-              <MessageCircle size={18} color={colors.accent} />
-              <Text style={{ marginTop: 10, fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>Message owner</Text>
+              <MessageCircle size={22} color={colors.accent} />
+              <Text style={{ marginTop: 10, fontFamily: "Nunito_800ExtraBold", fontSize: 15, color: colors.foreground }}>Message Owner</Text>
             </ClayCard>
           </Pressable>
         </View>
 
-        <ClayCard>
+        {/* Move-out Request - Less prominent */}
+        <ClayCard style={{ marginBottom: 16 }}>
           <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>Move-out request</Text>
           <Text style={{ marginTop: 4, fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
             Owner will review outstanding bills before approving.
@@ -236,17 +240,96 @@ export default function TenantHome() {
           )}
         </ClayCard>
 
-        <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Recent bills</Text>
+        {/* Bills Section - Below actions */}
+        {current ? (
+          <ClayCard primary style={{ marginBottom: 16 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+              <View>
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, letterSpacing: 1.1, textTransform: "uppercase", color: colors.primaryForeground, opacity: 0.85 }}>
+                  {monthLabel(current.month)} bill
+                </Text>
+                <Text style={{ marginTop: 8, fontFamily: "Baloo2_800ExtraBold", fontSize: 36, color: colors.primaryForeground }}>
+                  {inr(current.total_amount)}
+                </Text>
+              </View>
+              <ClayBadge tone={current.status === "paid" ? "success" : "warning"}>{current.status === "paid" ? "Paid" : "Due"}</ClayBadge>
+            </View>
+            <View style={{ flexDirection: "row", gap: 12, marginTop: 18 }}>
+              <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.1)", borderRadius: 16, padding: 12 }}>
+                <Text style={{ color: colors.primaryForeground, opacity: 0.8 }}>Rent</Text>
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.primaryForeground }}>{inr(current.rent_amount)}</Text>
+              </View>
+              <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.1)", borderRadius: 16, padding: 12 }}>
+                <Text style={{ color: colors.primaryForeground, opacity: 0.8 }}>Electricity</Text>
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.primaryForeground }}>{inr(current.electricity_charge)}</Text>
+              </View>
+            </View>
+            {current.status === "pending" ? (
+              <View style={{ marginTop: 16 }}>
+                <ClayButton
+                  size="lg"
+                  onPress={async () => {
+                    try {
+                      await db.markBillPaid(current.id, "manual");
+                      await load();
+                    } catch (e) {
+                      Alert.alert("Payment failed", e instanceof Error ? e.message : "Try again");
+                    }
+                  }}
+                >
+                  <BtnLabel color={colors.primary}>Mark as paid (manual)</BtnLabel>
+                </ClayButton>
+              </View>
+            ) : null}
+          </ClayCard>
+        ) : (
+          <ClayCard style={{ marginBottom: 16 }}>
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>No bills yet</Text>
+            <Text style={{ marginTop: 6, fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>
+              Submit a monthly reading to generate your first bill.
+            </Text>
+          </ClayCard>
+        )}
+
+        {current ? (
+          <View style={{ flexDirection: "row", gap: 12, marginBottom: 16 }}>
+            <View style={{ flex: 1 }}>
+              <ClayCard>
+                <Zap size={18} color={colors.primary} />
+                <Text style={{ marginTop: 10, fontFamily: "Baloo2_800ExtraBold", fontSize: 22, color: colors.foreground }}>{unitsOf(current).toFixed(2)}</Text>
+                <Text style={{ fontFamily: "Nunito_700Bold", fontSize: 12, color: colors.mutedForeground }}>units this month</Text>
+              </ClayCard>
+            </View>
+            <View style={{ flex: 1 }}>
+              <ClayCard>
+                <CalendarDays size={18} color={colors.accent} />
+                <Text style={{ marginTop: 10, fontFamily: "Baloo2_800ExtraBold", fontSize: 22, color: colors.foreground }}>
+                  {new Date(current.month).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                </Text>
+                <Text style={{ fontFamily: "Nunito_700Bold", fontSize: 12, color: colors.mutedForeground }}>bill month</Text>
+              </ClayCard>
+            </View>
+          </View>
+        ) : null}
+
+        {usageTrend.length > 0 ? (
+          <ClayCard style={{ marginBottom: 16 }}>
+            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Electricity trend</Text>
+            <AreaTrend data={usageTrend} />
+          </ClayCard>
+        ) : null}
+
+        <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground, marginBottom: 12 }}>Recent bills</Text>
         {bills.map((bill) => (
           <Pressable key={bill.id} onPress={() => router.push("/tenant/bills")}>
-            <ClayCard>
+            <ClayCard style={{ marginBottom: 12 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
                 <IconWell>
                   <Receipt size={16} color={colors.mutedForeground} />
                 </IconWell>
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{monthLabel(bill.month)}</Text>
-                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>{bill.units ?? 0} units</Text>
+                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>{unitsOf(bill).toFixed(2)} units</Text>
                 </View>
                 <View style={{ alignItems: "flex-end" }}>
                   <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{inr(bill.total_amount)}</Text>
@@ -256,6 +339,13 @@ export default function TenantHome() {
             </ClayCard>
           </Pressable>
         ))}
+        {bills.length === 0 && (
+          <ClayCard>
+            <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground, textAlign: "center" }}>
+              No bills found
+            </Text>
+          </ClayCard>
+        )}
       </Screen>
     </ScrollView>
   );

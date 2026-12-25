@@ -45,7 +45,7 @@ export function ToggleRow({
   const { colors } = useAppState();
   return (
     <View style={[styles.row, { borderBottomColor: colors.border }]}>
-      <View style={{ flex: 1, paddingRight: 12 }}>
+      <View style={{ flex: 1, minWidth: 0, paddingRight: 12 }}>
         <Text style={[styles.label, { color: colors.foreground }]}>{label}</Text>
         <Text style={[styles.hint, { color: colors.mutedForeground }]}>{description}</Text>
       </View>
@@ -82,7 +82,7 @@ export function SettingsCard({
         </Text>
       ) : null}
       {subtitle ? <Text style={[styles.cardSub, { color: colors.mutedForeground }]}>{subtitle}</Text> : null}
-      <View style={{ marginTop: title || subtitle ? 12 : 0 }}>{children}</View>
+      <View style={{ marginTop: title || subtitle ? 12 : 0, width: "100%", maxWidth: "100%" }}>{children}</View>
     </View>
   );
 }
@@ -116,6 +116,8 @@ export function ChoiceChip({
           fontFamily: "Nunito_700Bold",
           fontSize: 12,
           color: active ? colors.primaryForeground : colors.mutedForeground,
+          flexShrink: 1,
+          minWidth: 0,
         }}
       >
         {label}
@@ -168,6 +170,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     padding: 2,
     justifyContent: "center",
+    flexShrink: 0,
   },
   thumb: {
     width: 20,
@@ -180,17 +183,23 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingVertical: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
   },
-  label: { fontFamily: "Nunito_700Bold", fontSize: 14 },
-  hint: { fontFamily: "Nunito_500Medium", fontSize: 12, marginTop: 2 },
+  label: { fontFamily: "Nunito_700Bold", fontSize: 14, flexShrink: 1, minWidth: 0 },
+  hint: { fontFamily: "Nunito_500Medium", fontSize: 12, marginTop: 2, flexShrink: 1, minWidth: 0 },
   card: {
     borderWidth: 1,
     borderRadius: 20,
     padding: 18,
     marginBottom: 14,
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
   },
-  cardTitle: { fontFamily: "Nunito_800ExtraBold", fontSize: 14 },
-  cardSub: { fontFamily: "Nunito_500Medium", fontSize: 12, marginTop: 2 },
+  cardTitle: { fontFamily: "Nunito_800ExtraBold", fontSize: 14, flexShrink: 1, minWidth: 0 },
+  cardSub: { fontFamily: "Nunito_500Medium", fontSize: 12, marginTop: 2, flexShrink: 1, minWidth: 0 },
   chip: {
     flex: 1,
     flexDirection: "row",
@@ -200,6 +209,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 14,
     borderWidth: 1,
+    minWidth: 0,
   },
   fieldLabel: {
     fontFamily: "Nunito_700Bold",
@@ -207,6 +217,8 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
     letterSpacing: 0.4,
     marginBottom: 8,
+    flexShrink: 1,
+    minWidth: 0,
   },
   helpRow: {
     flexDirection: "row",
@@ -216,6 +228,9 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 14,
     marginBottom: 8,
+    width: "100%",
+    maxWidth: "100%",
+    boxSizing: "border-box",
   },
   helpIcon: {
     width: 32,
@@ -223,5 +238,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
 });

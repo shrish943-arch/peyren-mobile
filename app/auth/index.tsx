@@ -100,7 +100,7 @@ export default function AuthScreen() {
       // Web: browser redirects to /auth/callback
     } catch (e) {
       const message = e instanceof Error ? e.message : "Google sign-in failed";
-      console.warn("[auth] google", message);
+      if (__DEV__) console.warn("[auth] google", message);
       setErrorMsg(message);
     } finally {
       setGoogleBusy(false);
@@ -144,7 +144,7 @@ export default function AuthScreen() {
             phone: null,
             phone_verified: false,
           });
-          if (upErr) console.warn("[auth] profile upsert", upErr.message);
+          if (upErr && __DEV__) console.warn("[auth] profile upsert", upErr.message);
         }
 
         if (!data.session) {
@@ -181,7 +181,7 @@ export default function AuthScreen() {
       await goAfterAuth((profile as { role: UserRole }).role, data.user.id);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Something went wrong";
-      console.warn("[auth] submit", message);
+      if (__DEV__) console.warn("[auth] submit", message);
       setErrorMsg(message);
     } finally {
       setBusy(false);

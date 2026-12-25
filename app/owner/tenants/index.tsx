@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { ChevronRight, Users } from "lucide-react-native";
 import { ClayBadge, ClayCard, ClayInput, EmptyState, ScreenTitle } from "@/components/clay/clay";
@@ -21,10 +21,11 @@ export default function TenantsScreen() {
   const [buildings, setBuildings] = useState<Record<string, Building | null>>({});
   const [pendingByTenant, setPendingByTenant] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     if (!user) return;
-    setLoading(true);
+    if (!isRefresh) setLoading(true);
     try {
       const tens = (await db.listTenantsForOwner(user.id)).filter((t) => t.status === "active" && t.flat_id);
       setTenants(tens);
@@ -43,11 +44,17 @@ export default function TenantsScreen() {
       setBuildings(buildingMap);
       setPendingByTenant(pending);
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [user]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    load(true);
+  }, [load]);
 
   useEffect(() => {
     load();
@@ -67,7 +74,17 @@ export default function TenantsScreen() {
   }
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.background }}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[colors.primary]}
+          progressBackgroundColor={colors.background}
+        />
+      }
+    >
       <TopBar title="Tenants" subtitle={`${tenants.length} active`} />
       <Screen>
         <ScreenTitle title="Tenants" subtitle="Tap anyone for their full profile" />

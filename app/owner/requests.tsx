@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from "react-native";
-import { Check, ClipboardList, FileText, LogOut, X } from "lucide-react-native";
+import { ActivityIndicator, Alert, Image, Pressable, ScrollView, Text, View } from "react-native";
+import { Check, ClipboardList, FileText, LogOut, Maximize2, X } from "lucide-react-native";
 import {
   BtnLabel,
   ClayBadge,
@@ -13,12 +13,14 @@ import {
   ScreenTitle,
 } from "@/components/clay/clay";
 import { ClaySheet, SheetRow } from "@/components/clay/sheet";
+import { GovernmentIdViewer } from "@/components/documents/GovernmentIdViewer";
 import { Screen, TopBar } from "@/components/clay/shell";
 import type { Building, Flat, Floor, JoinRequest, Tenant } from "@/data/types";
 import { MOVE_OUT_REQUEST_PREFIX } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import * as db from "@/lib/db";
+import { createGovernmentIdSignedUrl, isPdfGovernmentId } from "@/lib/government-id";
 import { inr } from "@/lib/format";
 import { initials } from "@/lib/theme";
 
@@ -31,12 +33,18 @@ export default function RequestsScreen() {
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [selected, setSelected] = useState<JoinRequest | null>(null);
+  // Cascading selectors
+  const [assignFloorId, setAssignFloorId] = useState<string | null>(null);
   const [assignFlatId, setAssignFlatId] = useState<string | null>(null);
   const [assignRent, setAssignRent] = useState("");
   const [vacant, setVacant] = useState<Flat[]>([]);
   const [floors, setFloors] = useState<Floor[]>([]);
   const [duesByAuth, setDuesByAuth] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  const [govtIdUrl, setGovtIdUrl] = useState<string | null>(null);
+  const [govtIdLoading, setGovtIdLoading] = useState(false);
+  const [govtIdError, setGovtIdError] = useState<string | null>(null);
+  const [viewerOpen, setViewerOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -60,7 +68,7 @@ export default function RequestsScreen() {
       }
       setDuesByAuth(dues);
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
     }
@@ -76,6 +84,9 @@ export default function RequestsScreen() {
       if (!selected) {
         setVacant([]);
         setFloors([]);
+        setAssignFloorId(null);
+        setAssignFlatId(null);
+        setAssignRent("");
         return;
       }
       try {
@@ -88,7 +99,7 @@ export default function RequestsScreen() {
           setFloors(f);
         }
       } catch (e) {
-        console.warn(e);
+        if (__DEV__) console.warn(e);
       }
     })();
     return () => {
@@ -96,7 +107,51 @@ export default function RequestsScreen() {
     };
   }, [selected]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setViewerOpen(false);
+    setGovtIdUrl(null);
+    setGovtIdError(null);
+
+    const path = selected?.govt_id_url ?? "";
+    if (!path) {
+      setGovtIdLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setGovtIdLoading(true);
+    (async () => {
+      try {
+        const signedUrl = await createGovernmentIdSignedUrl(path);
+        if (!cancelled) setGovtIdUrl(signedUrl);
+      } catch (e) {
+        if (!cancelled) setGovtIdError(e instanceof Error ? e.message : "Could not load the tenant's ID.");
+      } finally {
+        if (!cancelled) setGovtIdLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selected]);
+
+  const openGovernmentId = () => {
+    if (govtIdUrl) setViewerOpen(true);
+  };
+
+  // Reset flat/rent when floor changes
+  useEffect(() => {
+    setAssignFlatId(null);
+    setAssignRent("");
+  }, [assignFloorId]);
+
   const buildingName = (id: string) => buildings.find((b) => b.id === id)?.name ?? "—";
+
+  // Vacant flats on the currently selected floor (cascade step 2).
+  const vacantOnFloor = assignFloorId ? vacant.filter((f) => f.floor_id === assignFloorId) : [];
 
   if (loading) {
     return (
@@ -131,14 +186,14 @@ export default function RequestsScreen() {
                   </View>
                   <ClayBadge tone="accent">{r.status}</ClayBadge>
                 </View>
-                <Pressable onPress={() => { setSelected(r); setAssignFlatId(null); setAssignRent(""); }} style={{ marginTop: 14 }}>
+                <Pressable onPress={() => { setSelected(r); setAssignFloorId(null); setAssignFlatId(null); setAssignRent(""); }} style={{ marginTop: 14 }}>
                   <ClaySurface surface="inset" radius={16} style={{ padding: 12, flexDirection: "row", gap: 10, alignItems: "center" }}>
                     <FileText size={16} color={colors.primary} />
-                    <Text style={{ fontFamily: "Nunito_700Bold", fontSize: 13, color: colors.foreground }}>{r.govt_id_url}</Text>
+                    <Text style={{ flex: 1, fontFamily: "Nunito_700Bold", fontSize: 13, color: colors.foreground }}>View government ID</Text>
                   </ClaySurface>
                 </Pressable>
                 <View style={{ flexDirection: "row", gap: 10, marginTop: 14 }}>
-                  <ClayButton variant="primary" style={{ flex: 1 }} onPress={() => { setSelected(r); setAssignFlatId(null); setAssignRent(""); }}>
+                  <ClayButton variant="primary" style={{ flex: 1 }} onPress={() => { setSelected(r); setAssignFloorId(null); setAssignFlatId(null); setAssignRent(""); }}>
                     <Check size={16} color={colors.primaryForeground} />
                     <BtnLabel color={colors.primaryForeground}>Review</BtnLabel>
                   </ClayButton>
@@ -233,43 +288,123 @@ export default function RequestsScreen() {
         ) : null}
       </Screen>
 
-      <ClaySheet open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.full_name ?? ""} subtitle="Approve & assign flat">
+      <ClaySheet open={Boolean(selected)} onClose={() => { setViewerOpen(false); setSelected(null); }} title={selected?.full_name ?? ""} subtitle="Approve & assign flat">
         {selected ? (
           <View style={{ gap: 12 }}>
             <SheetRow label="Phone" value={selected.phone} />
             <SheetRow label="Email" value={selected.email} />
             <SheetRow label="Profession" value={selected.profession} />
             <SheetRow label="Building" value={buildingName(selected.building_id)} />
-            <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground, marginTop: 8 }}>Assign vacant flat</Text>
-            {vacant.length === 0 ? (
-              <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>No vacant flats in this building.</Text>
+
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground, marginTop: 8 }}>Government ID</Text>
+            {govtIdLoading ? (
+              <View style={{ alignItems: "center", gap: 8, paddingVertical: 20 }}>
+                <ActivityIndicator color={colors.primary} />
+                <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>Loading secure ID preview…</Text>
+              </View>
+            ) : govtIdError ? (
+              <>
+                <ClaySurface surface="inset" radius={16} style={{ padding: 14 }}>
+                  <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 13, lineHeight: 20, color: colors.destructive }}>
+                    {govtIdError}
+                  </Text>
+                </ClaySurface>
+                {govtIdUrl ? (
+                  <ClayButton size="lg" onPress={openGovernmentId}>
+                    <Maximize2 size={16} color={colors.foreground} />
+                    <BtnLabel>Retry ID viewer</BtnLabel>
+                  </ClayButton>
+                ) : null}
+              </>
+            ) : govtIdUrl ? (
+              <>
+                {isPdfGovernmentId(selected.govt_id_url) ? (
+                  <ClaySurface surface="inset" radius={16} style={{ padding: 20, alignItems: "center", gap: 8 }}>
+                    <FileText size={32} color={colors.primary} />
+                    <Text style={{ fontFamily: "Nunito_700Bold", color: colors.foreground }}>Government ID · PDF</Text>
+                  </ClaySurface>
+                ) : (
+                  <Pressable onPress={openGovernmentId}>
+                    <Image
+                      source={{ uri: govtIdUrl }}
+                      accessibilityLabel={`Government ID uploaded by ${selected.full_name}`}
+                      onError={() => setGovtIdError("The ID image could not be displayed. Use “View full-size ID” to retry, or ask the tenant to upload it again.")}
+                      resizeMode="contain"
+                      style={{ width: "100%", height: 240, borderRadius: 16, backgroundColor: colors.muted }}
+                    />
+                  </Pressable>
+                )}
+                <ClayButton size="lg" onPress={openGovernmentId}>
+                  <Maximize2 size={16} color={colors.foreground} />
+                  <BtnLabel>{isPdfGovernmentId(selected.govt_id_url) ? "View ID PDF" : "View full-size ID"}</BtnLabel>
+                </ClayButton>
+              </>
             ) : (
-              vacant.map((flat) => {
-                const floor = floors.find((f) => f.id === flat.floor_id);
-                const active = assignFlatId === flat.id;
+              <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>No ID was attached to this request.</Text>
+            )}
+
+            {/* Step 1 — Select floor */}
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground, marginTop: 8 }}>
+              1 · Select floor
+            </Text>
+            {floors.length === 0 ? (
+              <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>No floors found for this building.</Text>
+            ) : (
+              floors.map((floor) => {
+                const vacantCount = vacant.filter((f) => f.floor_id === floor.id).length;
+                const active = assignFloorId === floor.id;
                 return (
-                  <Pressable
-                    key={flat.id}
-                    onPress={() => {
-                      setAssignFlatId(flat.id);
-                      setAssignRent(String(flat.rent_amount ?? ""));
-                    }}
-                  >
+                  <Pressable key={floor.id} onPress={() => setAssignFloorId(floor.id)}>
                     <ClaySurface surface={active ? "primary" : "inset"} radius={16} style={{ padding: 12 }}>
                       <Text style={{ fontFamily: "Nunito_800ExtraBold", color: active ? colors.primaryForeground : colors.foreground }}>
-                        Floor {floor?.floor_number} · Flat {flat.flat_number}
-                      </Text>
-                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: active ? colors.primaryForeground : colors.mutedForeground }}>
-                        {inr(flat.rent_amount)} / month
+                        Floor {floor.floor_number} · {vacantCount} vacant
                       </Text>
                     </ClaySurface>
                   </Pressable>
                 );
               })
             )}
+
+            {/* Step 2 — Select flat of that floor (vacant only) */}
+            {assignFloorId ? (
+              <>
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground, marginTop: 8 }}>
+                  2 · Select flat
+                </Text>
+                {vacantOnFloor.length === 0 ? (
+                  <Text style={{ fontFamily: "Nunito_500Medium", color: colors.warning ?? colors.mutedForeground }}>
+                    No vacant flats on this floor
+                  </Text>
+                ) : (
+                  vacantOnFloor.map((flat) => {
+                    const active = assignFlatId === flat.id;
+                    return (
+                      <Pressable
+                        key={flat.id}
+                        onPress={() => {
+                          setAssignFlatId(flat.id);
+                          setAssignRent(String(flat.rent_amount ?? ""));
+                        }}
+                      >
+                        <ClaySurface surface={active ? "primary" : "inset"} radius={16} style={{ padding: 12 }}>
+                          <Text style={{ fontFamily: "Nunito_800ExtraBold", color: active ? colors.primaryForeground : colors.foreground }}>
+                            Flat {flat.flat_number}
+                          </Text>
+                          <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: active ? colors.primaryForeground : colors.mutedForeground }}>
+                            {inr(flat.rent_amount)} / month
+                          </Text>
+                        </ClaySurface>
+                      </Pressable>
+                    );
+                  })
+                )}
+              </>
+            ) : null}
+
+            {/* Step 3 — Rent */}
             {assignFlatId ? (
               <ClayInput
-                label="Monthly rent (₹)"
+                label="3 · Monthly rent (₹)"
                 keyboardType="number-pad"
                 value={assignRent}
                 onChangeText={setAssignRent}
@@ -278,7 +413,7 @@ export default function RequestsScreen() {
             <ClayButton
               variant="primary"
               size="lg"
-              disabled={!assignFlatId}
+              disabled={!assignFlatId || Number(assignRent) <= 0}
               onPress={async () => {
                 if (!assignFlatId) return;
                 try {
@@ -286,7 +421,7 @@ export default function RequestsScreen() {
                   await db.approveJoinRequest(
                     selected.id,
                     assignFlatId,
-                    Number.isFinite(rent) ? rent : undefined,
+                    Number.isFinite(rent) && rent > 0 ? rent : undefined,
                   );
                   setSelected(null);
                   await load();
@@ -301,6 +436,13 @@ export default function RequestsScreen() {
           </View>
         ) : null}
       </ClaySheet>
+      <GovernmentIdViewer
+        open={viewerOpen}
+        onClose={() => setViewerOpen(false)}
+        url={govtIdUrl}
+        isPdf={isPdfGovernmentId(selected?.govt_id_url ?? "")}
+        title={selected ? `${selected.full_name} · ID` : "Government ID"}
+      />
     </ScrollView>
   );
 }

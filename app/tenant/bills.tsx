@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from "react-native";
-import { Download, Receipt } from "lucide-react-native";
-import { BtnLabel, ClayBadge, ClayButton, ClayCard, IconWell, ScreenTitle } from "@/components/clay/clay";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Download, Receipt, AlertCircle, Zap } from "lucide-react-native";
+import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClaySurface, IconWell, ScreenTitle } from "@/components/clay/clay";
 import { ClaySheet, SheetRow } from "@/components/clay/sheet";
 import { Screen, TopBar } from "@/components/clay/shell";
 import type { Bill } from "@/data/types";
@@ -16,22 +16,29 @@ export default function BillsScreen() {
   const [mine, setMine] = useState<Bill[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Bill | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     if (!tenant) {
       setMine([]);
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!isRefresh) setLoading(true);
     try {
       setMine(await db.billsOfTenant(tenant.id));
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [tenant]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    load(true);
+  }, [load]);
 
   useEffect(() => {
     load();
@@ -49,7 +56,17 @@ export default function BillsScreen() {
   }
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.background }}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[colors.primary]}
+          progressBackgroundColor={colors.background}
+        />
+      }
+    >
       <TopBar
         title="My bills"
         subtitle={flat && building ? `Flat ${flat.flat_number} · ${building.name}` : "Tenant bills"}
@@ -77,6 +94,16 @@ export default function BillsScreen() {
                   <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
                     {inr(bill.rent_amount)} rent · {bill.units ?? 0} units
                   </Text>
+                  {(bill.billing_months_covered && bill.billing_months_covered.length > 1) && (
+                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.primary, marginTop: 2 }}>
+                      Electricity covers: {bill.billing_months_covered.join(" + ")}
+                    </Text>
+                  )}
+                  {bill.electricity_charge === 0 && bill.units === 0 && bill.units !== undefined && (
+                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.warning, marginTop: 2 }}>
+                      Reading Missed — electricity carried forward
+                    </Text>
+                  )}
                 </View>
                 <View style={{ alignItems: "flex-end" }}>
                   <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{inr(bill.total_amount)}</Text>
@@ -96,7 +123,41 @@ export default function BillsScreen() {
         {liveSelected ? (
           <View style={{ gap: 12 }}>
             <SheetRow label="Rent" value={inr(liveSelected.rent_amount)} />
-            <SheetRow label={`Electricity (${liveSelected.units ?? 0} units)`} value={inr(liveSelected.electricity_charge)} />
+            
+            {liveSelected.electricity_charge === 0 && liveSelected.units === 0 && liveSelected.units !== undefined ? (
+              <ClayCard style={{ backgroundColor: "#FFF1F2", borderColor: "#FECDD3" }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                  <AlertCircle size={16} color="#E11D48" />
+                  <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 13, color: "#E11D48" }}>
+                    Reading Missed
+                  </Text>
+                </View>
+                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.foreground }}>
+                  No electricity charge for this month. Consumption will be carried forward to the next bill.
+                </Text>
+              </ClayCard>
+            ) : (
+              <>
+                <SheetRow label={`Electricity (${liveSelected.units ?? 0} units)`} value={inr(liveSelected.electricity_charge)} />
+                {(liveSelected.billing_months_covered && liveSelected.billing_months_covered.length > 1) && (
+                  <ClayCard style={{ backgroundColor: colors.primary + "10", borderColor: colors.primary + "40" }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                      <Zap size={16} color={colors.primary} />
+                      <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 13, color: colors.primary }}>
+                        Combined electricity charge
+                      </Text>
+                    </View>
+                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.foreground }}>
+                      This electricity charge covers: {liveSelected.billing_months_covered.join(" + ")}
+                    </Text>
+                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground, marginTop: 4 }}>
+                      Includes accumulated consumption from previously missed reading(s).
+                    </Text>
+                  </ClayCard>
+                )}
+              </>
+            )}
+            
             <ClayCard inset>
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                 <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>Total</Text>

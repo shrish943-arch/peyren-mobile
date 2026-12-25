@@ -36,6 +36,7 @@ export default function OwnerOnboarding() {
   });
   const [floorCount, setFloorCount] = useState("2");
   const [flatsPerFloor, setFlatsPerFloor] = useState<string[]>(["2", "2"]);
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
   const Icon = STEPS[step - 1]!.icon;
   const floorsN = Math.max(1, Number(floorCount) || 1);
@@ -43,18 +44,50 @@ export default function OwnerOnboarding() {
 
   const set = (key: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [key]: v }));
 
+  const validateStep = (stepNum: number): boolean => {
+    const newErrors: Record<string, string> = {};
+    
+    if (stepNum === 1) {
+      if (!form.name.trim()) newErrors.name = "Building name is required";
+      if (!form.address_line1.trim()) newErrors.address_line1 = "Address line 1 is required";
+      if (!form.city.trim()) newErrors.city = "City is required";
+      if (!form.state.trim()) newErrors.state = "State is required";
+      if (!form.postal_code.trim()) newErrors.postal_code = "PIN code is required";
+      if (!form.rate_per_unit.trim()) newErrors.rate_per_unit = "Rate per unit is required";
+    }
+    
+    if (stepNum === 2) {
+      if (!floorCount || Number(floorCount) < 1) newErrors.floorCount = "At least 1 floor is required";
+    }
+    
+    if (stepNum === 3) {
+      let hasFlats = false;
+      for (let i = 0; i < floorsN; i++) {
+        if (Number(flatsPerFloor[i]) > 0) {
+          hasFlats = true;
+          break;
+        }
+      }
+      if (!hasFlats) newErrors.flats = "At least 1 flat is required";
+    }
+    
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
   const finish = async () => {
     if (!user) return;
+    if (!validateStep(4)) return;
     setSaving(true);
     try {
       const building = await db.createBuilding({
         owner_id: user.id,
-        name: form.name.trim() || "Untitled building",
-        address_line1: form.address_line1 || "Address pending",
-        address_line2: form.address_line2 || null,
-        city: form.city || "City",
-        state: form.state || "State",
-        postal_code: form.postal_code || "000000",
+        name: form.name.trim(),
+        address_line1: form.address_line1.trim(),
+        address_line2: form.address_line2.trim() || null,
+        city: form.city.trim(),
+        state: form.state.trim(),
+        postal_code: form.postal_code.trim(),
         country: form.country || "India",
         rate_per_unit: Number(form.rate_per_unit) || 9.5,
       });
@@ -100,23 +133,23 @@ export default function OwnerOnboarding() {
         <ClayCard style={{ gap: 14 }}>
           {step === 1 ? (
             <>
-              <ClayInput label="Building name" placeholder="Sunrise Residency" value={form.name} onChangeText={set("name")} />
-              <ClayInput label="Address line 1" placeholder="14 Linking Road" value={form.address_line1} onChangeText={set("address_line1")} />
+              <ClayInput label="Building name" placeholder="Sunrise Residency" value={form.name} onChangeText={set("name")} error={errors.name} />
+              <ClayInput label="Address line 1" placeholder="14 Linking Road" value={form.address_line1} onChangeText={set("address_line1")} error={errors.address_line1} />
               <ClayInput label="Address line 2" placeholder="Optional" value={form.address_line2} onChangeText={set("address_line2")} />
               <View style={{ flexDirection: "row", gap: 10 }}>
                 <View style={{ flex: 1 }}>
-                  <ClayInput label="City" value={form.city} onChangeText={set("city")} placeholder="Mumbai" />
+                  <ClayInput label="City" value={form.city} onChangeText={set("city")} placeholder="Mumbai" error={errors.city} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <ClayInput label="State" value={form.state} onChangeText={set("state")} placeholder="Maharashtra" />
+                  <ClayInput label="State" value={form.state} onChangeText={set("state")} placeholder="Maharashtra" error={errors.state} />
                 </View>
               </View>
               <View style={{ flexDirection: "row", gap: 10 }}>
                 <View style={{ flex: 1 }}>
-                  <ClayInput label="PIN code" value={form.postal_code} onChangeText={set("postal_code")} placeholder="400050" />
+                  <ClayInput label="PIN code" value={form.postal_code} onChangeText={set("postal_code")} placeholder="400050" error={errors.postal_code} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <ClayInput label="₹ / unit" value={form.rate_per_unit} onChangeText={set("rate_per_unit")} keyboardType="decimal-pad" />
+                  <ClayInput label="₹ / unit" value={form.rate_per_unit} onChangeText={set("rate_per_unit")} keyboardType="decimal-pad" error={errors.rate_per_unit} />
                 </View>
               </View>
             </>
@@ -177,7 +210,7 @@ export default function OwnerOnboarding() {
             <View style={{ flex: 1 }} />
           )}
           {step < 4 ? (
-            <ClayButton variant="primary" style={{ flex: 1 }} onPress={() => setStep((s) => s + 1)}>
+            <ClayButton variant="primary" style={{ flex: 1 }} onPress={() => { if (validateStep(step)) setStep((s) => s + 1); }}>
               <BtnLabel color={colors.primaryForeground}>Continue</BtnLabel>
               <ChevronRight size={16} color={colors.primaryForeground} />
             </ClayButton>

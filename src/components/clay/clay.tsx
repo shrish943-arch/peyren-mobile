@@ -84,7 +84,7 @@ export function ClayCard({
 }) {
   const surface: Surface = primary ? "primary" : accent ? "accent" : inset ? "inset" : "clay";
   return (
-    <ClaySurface surface={surface} style={[{ padding: 20 }, style]}>
+    <ClaySurface surface={surface} style={[{ padding: 20, width: "100%", maxWidth: "100%", boxSizing: "border-box" }, style]}>
       {children}
     </ClaySurface>
   );
@@ -127,7 +127,7 @@ export function ClayButton({
       style={[
         styles.btnInner,
         { paddingVertical: pad, paddingHorizontal: size === "lg" ? 24 : 20 },
-        size === "lg" && { width: "100%" },
+        size === "lg" && { width: "100%", maxWidth: "100%", boxSizing: "border-box" },
         disabled && { opacity: 0.45 },
       ]}
     >
@@ -137,7 +137,7 @@ export function ClayButton({
 
   return (
     <Pressable onPress={onPress} disabled={disabled} style={({ pressed }) => [{ transform: [{ scale: pressed ? 0.97 : 1 }] }, style]}>
-      {variant === "ghost" ? inner : <ClaySurface surface={surface} radius={999} style={size === "lg" ? { width: "100%" } : undefined}>{inner}</ClaySurface>}
+      {variant === "ghost" ? inner : <ClaySurface surface={surface} radius={999} style={size === "lg" ? { width: "100%", maxWidth: "100%", boxSizing: "border-box" } : undefined}>{inner}</ClaySurface>}
     </Pressable>
   );
 }
@@ -150,21 +150,25 @@ export function BtnLabel({ children, color }: { children: React.ReactNode; color
 export function ClayInput({
   label,
   style,
+  error,
   ...props
-}: TextInputProps & { label?: string; style?: StyleProp<TextStyle> }) {
+}: TextInputProps & { label?: string; style?: StyleProp<TextStyle>; error?: string }) {
   const { colors } = useAppState();
   return (
-    <View>
+    <View style={{ width: "100%", maxWidth: "100%" }}>
       {label ? (
         <Text style={[styles.inputLabel, { color: colors.mutedForeground }]}>{label}</Text>
       ) : null}
-      <ClaySurface surface="inset" radius={18}>
+      <ClaySurface surface="inset" radius={18} style={[{ width: "100%", maxWidth: "100%", boxSizing: "border-box" }, error ? { borderWidth: 1, borderColor: colors.destructive } : undefined]}>
         <TextInput
           placeholderTextColor={colors.mutedForeground}
           style={[styles.input, { color: colors.foreground }, style]}
           {...props}
         />
       </ClaySurface>
+      {error ? (
+        <Text style={[styles.inputError, { color: colors.destructive }]}>{error}</Text>
+      ) : null}
     </View>
   );
 }
@@ -267,6 +271,12 @@ const styles = StyleSheet.create({
     fontSize: 15,
     paddingHorizontal: 16,
     paddingVertical: 14,
+  },
+  inputError: {
+    fontFamily: "Nunito_500Medium",
+    fontSize: 12,
+    marginTop: 4,
+    marginLeft: 4,
   },
   badge: {
     borderRadius: 999,

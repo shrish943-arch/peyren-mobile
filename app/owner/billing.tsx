@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
-import { CheckCircle2, Gauge, Lock, Receipt, Send, Wallet } from "lucide-react-native";
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from "react-native";
+import { CheckCircle2, Gauge, Lock, Receipt, Send, Wallet, AlertCircle, Zap, Clock, Calendar } from "lucide-react-native";
 import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, EmptyState, IconWell, ScreenTitle } from "@/components/clay/clay";
 import { ClaySheet, SheetRow } from "@/components/clay/sheet";
 import { Screen, TopBar } from "@/components/clay/shell";
-import type { Bill, Building, Flat, Tenant } from "@/data/types";
+import type { Bill, Building, Flat, Tenant, ReadingWindowStatus } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import * as db from "@/lib/db";
-import { currentMonthKey, inr, monthLabel } from "@/lib/format";
+import { currentMonthKey, inr, monthLabel, toBillMonth } from "@/lib/format";
 
 export default function BillingScreen() {
   const { colors } = useAppState();
@@ -22,9 +22,12 @@ export default function BillingScreen() {
   const [active, setActive] = useState<Bill | null>(null);
   const [units, setUnits] = useState("");
 
-  const load = useCallback(async () => {
+  const [readingStatuses, setReadingStatuses] = useState<Record<string, ReadingWindowStatus>>({});
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async (isRefresh = false) => {
     if (!user) return;
-    setLoading(true);
+    if (!isRefresh) setLoading(true);
     try {
       const [billRows, tens, blds] = await Promise.all([
         db.listOwnerBills(user.id, month),
@@ -42,12 +45,31 @@ export default function BillingScreen() {
       }
       setFlats(allFlats);
       setBuildingsByFlat(map);
+
+      // Load reading statuses for all occupied flats
+      const occupiedFlats = allFlats.filter(f => f.status === "occupied");
+      const statusMap: Record<string, ReadingWindowStatus> = {};
+      await Promise.all(occupiedFlats.map(async (flat) => {
+        try {
+          const status = await db.getReadingWindowStatus(flat.id, toBillMonth(month));
+          statusMap[flat.id] = status;
+        } catch (e) {
+          if (__DEV__) console.warn(e);
+        }
+      }));
+      setReadingStatuses(statusMap);
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [user, month]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    load(true);
+  }, [load]);
 
   useEffect(() => {
     load();
@@ -69,7 +91,17 @@ export default function BillingScreen() {
   }
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.background }}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[colors.primary]}
+          progressBackgroundColor={colors.background}
+        />
+      }
+    >
       <TopBar title="Billing" subtitle={monthLabel(month)} />
       <Screen>
         <ScreenTitle title="Billing" subtitle={`${monthLabel(month)} cycle`} />
@@ -94,6 +126,30 @@ export default function BillingScreen() {
             const flat = flatById[b.flat_id];
             const tenant = tenants.find((t) => t.id === b.tenant_id);
             const done = b.status === "paid";
+            const readingStatus = readingStatuses[flat?.id ?? ""];
+            
+            const getReadingStatusDisplay = () => {
+              if (!readingStatus) return null;
+              switch (readingStatus.status) {
+                case "before_window":
+                  return { icon: Calendar, color: colors.primary, label: "Waiting for reading", tone: "accent" as const };
+                case "window_open":
+                  return { icon: Zap, color: colors.success, label: "Reading window open", tone: "success" as const };
+                case "grace_period":
+                  return { icon: Clock, color: colors.warning, label: "Grace period", tone: "warning" as const };
+                case "submitted":
+                  return { icon: CheckCircle2, color: colors.success, label: "Reading submitted", tone: "success" as const };
+                case "missed":
+                case "closed":
+                  return { icon: AlertCircle, color: "#E11D48", label: "Reading missed", tone: "warning" as const };
+                default:
+                  return null;
+              }
+            };
+            
+            const readingDisplay = getReadingStatusDisplay();
+            const isCarriedForward = b.billing_months_covered && b.billing_months_covered.length > 1;
+
             return (
               <ClayCard key={b.id}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
@@ -107,6 +163,24 @@ export default function BillingScreen() {
                     <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
                       {buildingsByFlat[b.flat_id]?.name} · {b.units ?? 0} units
                     </Text>
+                    {readingDisplay && (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
+                        <readingDisplay.icon size={12} color={readingDisplay.color} />
+                        <ClayBadge tone={readingDisplay.tone}>{readingDisplay.label}</ClayBadge>
+                      </View>
+                    )}
+                    {isCarriedForward && (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
+                        <Zap size={12} color={colors.primary} />
+                        <ClayBadge tone="accent">Electricity carried forward</ClayBadge>
+                      </View>
+                    )}
+                    {b.electricity_charge === 0 && b.units === 0 && b.units !== undefined && (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
+                        <AlertCircle size={12} color="#E11D48" />
+                        <ClayBadge tone="warning">Reading missed — rent only</ClayBadge>
+                      </View>
+                    )}
                   </View>
                   <View style={{ alignItems: "flex-end" }}>
                     <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{inr(b.total_amount)}</Text>
@@ -156,12 +230,71 @@ export default function BillingScreen() {
         {liveActive ? (
           <View style={{ gap: 12 }}>
             <SheetRow label="Rent" value={inr(liveActive.rent_amount)} />
-            <SheetRow label="Electricity" value={inr(liveActive.electricity_charge)} />
-            <SheetRow label="Rate per unit" value={inr(buildingsByFlat[liveActive.flat_id]?.rate_per_unit ?? 0)} />
-            <SheetRow label="Total" value={inr(liveActive.total_amount)} />
+            
+            {liveActive.electricity_charge === 0 && liveActive.units === 0 && liveActive.units !== undefined ? (
+              <ClayCard style={{ backgroundColor: "#FFF1F2", borderColor: "#FECDD3" }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                  <AlertCircle size={16} color="#E11D48" />
+                  <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 13, color: "#E11D48" }}>
+                    Reading Missed
+                  </Text>
+                </View>
+                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.foreground }}>
+                  No electricity charge for this month. Consumption will be carried forward to the next bill.
+                </Text>
+              </ClayCard>
+            ) : (
+              <>
+                <SheetRow label={`Electricity (${liveActive.units ?? 0} units)`} value={inr(liveActive.electricity_charge)} />
+                <SheetRow label="Rate per unit" value={inr(buildingsByFlat[liveActive.flat_id]?.rate_per_unit ?? 0)} />
+                {(liveActive.billing_months_covered && liveActive.billing_months_covered.length > 1) && (
+                  <ClayCard style={{ backgroundColor: colors.primary + "10", borderColor: colors.primary + "40" }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                      <Zap size={16} color={colors.primary} />
+                      <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 13, color: colors.primary }}>
+                        Combined electricity charge
+                      </Text>
+                    </View>
+                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.foreground }}>
+                      This electricity charge covers: {liveActive.billing_months_covered.join(" + ")}
+                    </Text>
+                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground, marginTop: 4 }}>
+                      Includes accumulated consumption from previously missed reading(s).
+                    </Text>
+                  </ClayCard>
+                )}
+              </>
+            )}
+            
+            <ClayCard inset>
+              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>Total</Text>
+                <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 18, color: colors.foreground }}>{inr(liveActive.total_amount)}</Text>
+              </View>
+            </ClayCard>
             <ClayInput label="Meter units" keyboardType="number-pad" value={units} onChangeText={setUnits} editable={!liveActive.is_locked} />
             {liveActive.is_locked ? (
-              <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>This bill is locked — reading already published.</Text>
+          <>
+            <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>This bill is locked — reading already published.</Text>
+            {!liveActive.is_immutable && (
+              <ClayButton
+                variant="ghost"
+                size="lg"
+                onPress={async () => {
+                  const reason = prompt("Reason for correction request:");
+                  if (!reason) return;
+                  try {
+                    await db.requestReadingCorrection(liveActive.id, reason);
+                    await load();
+                  } catch (e) {
+                    Alert.alert("Request failed", e instanceof Error ? e.message : "Try again");
+                  }
+                }}
+              >
+                <BtnLabel>Request reading correction</BtnLabel>
+              </ClayButton>
+            )}
+          </>
             ) : (
               <ClayButton
                 size="lg"
@@ -178,6 +311,33 @@ export default function BillingScreen() {
                 <BtnLabel>Lock bill</BtnLabel>
               </ClayButton>
             )}
+            
+        {/* Reading corrections history */}
+        {liveActive.is_locked && (
+          <ClayButton
+            variant="ghost"
+            size="sm"
+            onPress={async () => {
+              try {
+                const corrections = await db.getReadingCorrections(liveActive.id);
+                if (corrections.length === 0) {
+                  Alert.alert("No corrections", "No reading corrections found for this bill.");
+                  return;
+                }
+                let msg = "Reading Corrections:\n\n";
+                corrections.forEach((c, i) => {
+                  msg += `${i + 1}. ${c.reason}\n   Status: ${c.status}\n   Requested: ${new Date(c.requested_at).toLocaleDateString()}\n\n`;
+                });
+                Alert.alert("Correction History", msg);
+              } catch (e) {
+                Alert.alert("Error", e instanceof Error ? e.message : "Could not load corrections");
+              }
+            }}
+          >
+            <BtnLabel>View correction history</BtnLabel>
+          </ClayButton>
+        )}
+            
             <ClayButton variant="primary" size="lg" onPress={() => setActive(null)}>
               <Send size={18} color={colors.primaryForeground} />
               <BtnLabel color={colors.primaryForeground}>Close</BtnLabel>

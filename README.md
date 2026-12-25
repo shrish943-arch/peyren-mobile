@@ -22,10 +22,35 @@ Phone-first companion of the Peyren web app. Same **tenant** and **owner** workf
 
 ```sh
 npm install
-npx expo start --web
+cp .env.example .env # add the Supabase credentials
+npx expo start
 ```
 
-Open http://localhost:8081 — pick **Tenant** or **Owner** (login bypassed for preview).
+Phone verification uses the existing MSG91 flow on `EXPO_PUBLIC_WEB_APP_URL` (default `https://peyren.com`). Complete OTP there, return to Peyren Mobile, and tap **I've verified — continue**. The app confirms `phone_verified` from Supabase; there is no local skip.
 
-## Phase 2
-Supabase, MSG91 OTP, Razorpay (same as web).
+## Android release signing
+
+A separate release key is required for `assembleRelease` and `bundleRelease`. The real keystore and passwords are git ignored.
+
+```sh
+cp android/keystore.properties.example android/keystore.properties
+# Edit android/keystore.properties with strong passwords, then create the key:
+keytool -genkeypair -v -storetype JKS \
+  -keystore android/app/peyren-release.keystore \
+  -alias peyren -keyalg RSA -keysize 2048 -validity 10000
+```
+
+CI can instead provide `PEYREN_RELEASE_STORE_FILE`, `PEYREN_RELEASE_STORE_PASSWORD`, `PEYREN_RELEASE_KEY_ALIAS`, and `PEYREN_RELEASE_KEY_PASSWORD`.
+
+## Test
+
+```sh
+npx tsc --noEmit --skipLibCheck
+npx expo export --platform android
+cd android
+./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a
+./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
+Verify the release certificate differs from debug with `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`.
+

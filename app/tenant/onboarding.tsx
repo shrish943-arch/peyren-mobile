@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
-import { ArrowRight, Building2, Camera, Check, DoorOpen, Home, Zap } from "lucide-react-native";
+import { ArrowRight, Building2, Check, DoorOpen, Home, Zap } from "lucide-react-native";
+import type { MeterPhoto } from "@/lib/meter-photo";
+import { MeterPhotoPicker } from "@/components/tenant/MeterPhotoPicker";
 import { BtnLabel, ClayButton, ClayCard, ClayInput, ClaySurface, ScreenTitle } from "@/components/clay/clay";
 import { Screen, TopBar } from "@/components/clay/shell";
 import { formatBuildingAddressInline } from "@/lib/address-utils";
@@ -10,6 +12,7 @@ import { useAuth } from "@/lib/auth-context";
 import * as db from "@/lib/db";
 import { useTenantSelf } from "@/lib/flow-gates";
 import { inr } from "@/lib/format";
+import { discardMeterPhoto, uploadMeterPhoto } from "@/lib/meter-photo";
 
 type Step = "welcome" | "reading" | "success";
 
@@ -21,7 +24,7 @@ export default function OnboardingScreen() {
   const { tenant, flat, building, loading } = useTenantSelf();
   const [step, setStep] = useState<Step>("welcome");
   const [value, setValue] = useState("");
-  const [captured, setCaptured] = useState(false);
+  const [photo, setPhoto] = useState<MeterPhoto | null>(null);
   const [saving, setSaving] = useState(false);
 
   if (loading) {
@@ -49,15 +52,30 @@ export default function OnboardingScreen() {
   }
 
   const saveBaseline = async () => {
+    const readingValue = Number(value);
+    if (!Number.isFinite(readingValue) || readingValue < 0) {
+      Alert.alert("Invalid reading", "Enter a valid initial meter reading.");
+      return;
+    }
+    if (!photo) {
+      Alert.alert("Photo required", "Take or choose a clear photo of your meter first.");
+      return;
+    }
     setSaving(true);
     try {
-      await db.submitInitialReading({
-        flatId: flat.id,
-        submittedBy: user.id,
-        readingValue: Number(value),
-        photoUrl: captured ? "readings/initial.jpg" : null,
-      });
-      setStep("success");
+      const photoPath = await uploadMeterPhoto(photo, flat.id, "initial");
+      try {
+        await db.submitInitialReading({
+          flatId: flat.id,
+          submittedBy: user.id,
+          readingValue,
+          photoUrl: photoPath,
+        });
+        setStep("success");
+      } catch (error) {
+        await discardMeterPhoto(photoPath);
+        throw error;
+      }
     } catch (e) {
       Alert.alert("Could not save", e instanceof Error ? e.message : "Try again");
     } finally {
@@ -104,20 +122,11 @@ export default function OnboardingScreen() {
         ) : (
           <>
             <ScreenTitle title="Initial meter reading" subtitle="This becomes the permanent baseline for billing." />
-            <ClayCard style={{ alignItems: "center", paddingVertical: 28 }}>
-              <Pressable onPress={() => setCaptured(true)}>
-                <ClaySurface surface={captured ? "primary" : "inset"} radius={36} style={{ width: 150, height: 150, alignItems: "center", justifyContent: "center", gap: 8 }}>
-                  {captured ? <Check size={36} color={colors.primaryForeground} /> : <Camera size={36} color={colors.mutedForeground} />}
-                  <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 12, color: captured ? colors.primaryForeground : colors.mutedForeground }}>
-                    {captured ? "Photo captured" : "Capture meter"}
-                  </Text>
-                </ClaySurface>
-              </Pressable>
-            </ClayCard>
+            <MeterPhotoPicker photo={photo} onChange={setPhoto} disabled={saving} required />
             <ClayCard>
               <ClayInput label="Initial reading (units)" keyboardType="number-pad" placeholder="e.g. 4820" value={value} onChangeText={(v) => setValue(v.replace(/\D/g, ""))} />
             </ClayCard>
-            <ClayButton variant="primary" size="lg" disabled={!value || !captured || saving} onPress={saveBaseline}>
+            <ClayButton variant="primary" size="lg" disabled={!value || !photo || saving} onPress={saveBaseline}>
               <DoorOpen size={18} color={colors.primaryForeground} />
               <BtnLabel color={colors.primaryForeground}>{saving ? "Saving…" : "Save baseline"}</BtnLabel>
             </ClayButton>

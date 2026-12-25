@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ComponentType } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
+import { BtnLabel, ClayButton } from "@/components/clay/clay";
+import { readableError, withTimeout } from "@/lib/async";
 import {
   ArrowUpRight,
   Building2,
@@ -19,7 +21,7 @@ import type { Bill, Building, Flat, Tenant } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import * as db from "@/lib/db";
-import { currentMonthKey, inr, monthLabel } from "@/lib/format";
+import { currentMonthKey, inr, monthLabel, toBillMonth } from "@/lib/format";
 
 export default function OwnerDashboard() {
   const router = useRouter();
@@ -31,38 +33,41 @@ export default function OwnerDashboard() {
   const [bills, setBills] = useState<Bill[]>([]);
   const [pending, setPending] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     if (!user) return;
-    setLoading(true);
+    if (!isRefresh) setLoading(true);
+    setLoadError(null);
     try {
-      const blds = await db.listOwnerBuildings(user.id);
-      setBuildings(blds);
-      const allFlats: Flat[] = [];
-      for (const b of blds) allFlats.push(...(await db.flatsOfBuilding(b.id)));
-      setFlats(allFlats);
-      const [tens, billRows, joins, moves] = await Promise.all([
-        db.listTenantsForOwner(user.id),
-        db.listOwnerBills(user.id),
-        db.listPendingJoinRequests(user.id),
-        db.listMoveOutRequests(user.id),
-      ]);
-      setTenants(tens);
-      setBills(billRows);
-      setPending(joins.length + moves.length);
+      const snapshot = await withTimeout(db.ownerDashboardSnapshot(user.id), 15000, "Owner dashboard");
+      setBuildings(snapshot.buildings);
+      setFlats(snapshot.flats);
+      setTenants(snapshot.tenants);
+      setBills(snapshot.bills);
+      setPending(snapshot.joins.length + snapshot.moves.length);
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
+      setLoadError(readableError(e, "Could not load the owner dashboard."));
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [user]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    load(true);
+  }, [load]);
 
   useEffect(() => {
     load();
   }, [load]);
 
   const month = currentMonthKey();
-  const monthBills = useMemo(() => bills.filter((b) => b.month === month), [bills, month]);
+  const billMonth = toBillMonth(month);
+  const monthBills = useMemo(() => bills.filter((b) => toBillMonth(b.month) === billMonth), [bills, billMonth]);
   const collected = monthBills.filter((b) => b.status === "paid").reduce((a, b) => a + b.total_amount, 0);
   const due = monthBills.filter((b) => b.status === "pending").reduce((a, b) => a + b.total_amount, 0);
   const occupancy =
@@ -74,7 +79,8 @@ export default function OwnerDashboard() {
       const d = new Date();
       d.setMonth(d.getMonth() - i);
       const key = currentMonthKey(d);
-      const rows = bills.filter((b) => b.month === key);
+      const billMonthKey = toBillMonth(key);
+      const rows = bills.filter((b) => toBillMonth(b.month) === billMonthKey);
       months.push({
         month: d.toLocaleDateString("en-IN", { month: "short" }),
         collected: rows.filter((b) => b.status === "paid").reduce((a, b) => a + b.total_amount, 0),
@@ -114,8 +120,30 @@ export default function OwnerDashboard() {
     );
   }
 
+  if (loadError) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.background, justifyContent: "center", padding: 28, gap: 14 }}>
+        <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 24, color: colors.foreground }}>Dashboard unavailable</Text>
+        <Text style={{ fontFamily: "Nunito_500Medium", lineHeight: 21, color: colors.mutedForeground }}>{loadError}</Text>
+        <ClayButton variant="primary" size="lg" onPress={() => void load()}>
+          <BtnLabel color={colors.primaryForeground}>Try again</BtnLabel>
+        </ClayButton>
+      </View>
+    );
+  }
+
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.background }}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[colors.primary]}
+          progressBackgroundColor={colors.background}
+        />
+      }
+    >
       <TopBar title="Dashboard" subtitle={`Owner · ${monthLabel(month)}`} />
       <Screen>
         <ClayCard primary>

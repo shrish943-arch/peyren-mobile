@@ -42,7 +42,7 @@ export default function BuildingDetail() {
       const ownerTenants = await db.listTenantsForOwner(b.owner_id);
       setTenants(ownerTenants.filter((t) => t.flat_id && fls.some((f) => f.id === t.flat_id)));
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
     }
@@ -141,7 +141,9 @@ export default function BuildingDetail() {
                         </IconWell>
                         <View style={{ flex: 1 }}>
                           <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{tenant ? tenant.full_name : "Vacant"}</Text>
-                          <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>{inr(flat.rent_amount)} / month</Text>
+                          {flat.status === "occupied" ? (
+                            <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>{inr(flat.rent_amount)} / month</Text>
+                          ) : null}
                         </View>
                         <ClayBadge tone={flat.status === "occupied" ? "success" : "warning"}>{flat.status}</ClayBadge>
                       </View>
@@ -161,7 +163,9 @@ export default function BuildingDetail() {
         {selected ? (
           <View style={{ gap: 12 }}>
             <SheetRow label="Status" value={selected.status} />
-            <SheetRow label="Monthly rent" value={inr(selected.rent_amount)} />
+            {selected.status === "occupied" && (
+              <SheetRow label="Monthly rent" value={inr(selected.rent_amount)} />
+            )}
             <SheetRow label="Tenant" value={tenantOfFlat(selected.id)?.full_name ?? "—"} />
             <SheetRow label="Rate per unit" value={`₹${building.rate_per_unit}`} />
             <ClayButton variant="primary" size="lg">

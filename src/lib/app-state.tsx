@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { palette, type Palette, type ThemeName } from "@/lib/theme";
+import { withTimeout } from "@/lib/async";
 
 const THEME_KEY = "peyren-mobile-theme";
 
@@ -25,7 +26,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
-    AsyncStorage.getItem(THEME_KEY)
+    withTimeout(AsyncStorage.getItem(THEME_KEY), 2500, "Theme restore")
       .then((raw) => {
         if (raw === "dark" || raw === "light") setThemeState(raw);
       })

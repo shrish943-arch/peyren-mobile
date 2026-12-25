@@ -20,7 +20,7 @@ export default function OwnerLayout() {
 
   return (
     <OwnerFlowGate>
-      <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <View style={{ flex: 1, backgroundColor: colors.background, width: "100%", maxWidth: "100%" }}>
         <Slot />
         {bare ? null : <BottomDock items={tabs} />}
       </View>

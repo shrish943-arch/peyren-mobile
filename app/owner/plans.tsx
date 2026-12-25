@@ -28,7 +28,7 @@ export default function PlansScreen() {
       setPlans(p);
       setSubscription(sub);
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
     }

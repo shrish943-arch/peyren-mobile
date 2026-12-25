@@ -32,6 +32,8 @@ export async function clearLegacyMockKeys() {
     "peyren-mobile-prefs",
     "peyren-mobile-notifs",
     "peyren-mobile-datastore-v1",
+    // Remove the old local phone-verification bypass if present.
+    "peyren_phone_soft_skip",
   ];
   await AsyncStorage.multiRemove(keys).catch(() => {});
 }

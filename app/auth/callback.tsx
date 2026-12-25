@@ -74,7 +74,7 @@ export default function AuthCallbackScreen() {
         const href = await resolvePostAuthHref((profile as { role: UserRole }).role, session.user.id);
         router.replace(href);
       } catch (e) {
-        console.warn("[auth/callback]", e instanceof Error ? e.message : e);
+        if (__DEV__) console.warn("[auth/callback]", e instanceof Error ? e.message : e);
         router.replace({ pathname: "/auth", params: { mode: "login", error: "auth_failed" } });
       }
     };

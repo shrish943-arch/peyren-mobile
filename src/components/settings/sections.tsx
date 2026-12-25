@@ -98,137 +98,206 @@ export function ProfileSettings() {
   const [newEmail, setNewEmail] = useState("");
   const [emailStep, setEmailStep] = useState<"idle" | "otp">("idle");
   const [emailOtp, setEmailOtp] = useState("");
+  const [phone, setPhone] = useState(profile?.phone ?? "");
+  const [phoneStep, setPhoneStep] = useState<"idle" | "otp">("idle");
+  const [phoneOtp, setPhoneOtp] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
-  useEffect(() => {
-    setFullName(profile?.full_name ?? "");
-  }, [profile?.full_name]);
+  const handleSaveName = async () => {
+    if (!fullName.trim() || fullName === profile?.full_name) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await db.updateProfile(user!.id, { full_name: fullName.trim() });
+      await refreshProfile();
+      setSuccess("Name updated");
+    } catch (e) {
+      setError("Failed to update name");
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  if (!profile || !user) {
-    return (
-      <Text style={[styles.hint, { color: colors.mutedForeground }]}>Sign in to edit your profile.</Text>
-    );
-  }
+  const requestEmailOtp = async () => {
+    if (!newEmail.trim()) return;
+    setError(null);
+    try {
+      await db.requestEmailOtp(user!.id, newEmail.trim());
+      setEmailStep("otp");
+    } catch (e) {
+      setError("Failed to send OTP");
+    }
+  };
+
+  const verifyEmailOtp = async () => {
+    if (!emailOtp.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await db.verifyEmailOtp(user!.id, newEmail.trim(), emailOtp.trim());
+      await refreshProfile();
+      setNewEmail("");
+      setEmailOtp("");
+      setEmailStep("idle");
+      setSuccess("Email updated");
+    } catch (e) {
+      setError("Invalid OTP");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const requestPhoneOtp = async () => {
+    if (!phone.trim()) return;
+    setError(null);
+    try {
+      await db.requestPhoneOtp(user!.id, phone.trim());
+      setPhoneStep("otp");
+    } catch (e) {
+      setError("Failed to send OTP");
+    }
+  };
+
+  const verifyPhoneOtp = async () => {
+    if (!phoneOtp.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await db.verifyPhoneOtp(user!.id, phone.trim(), phoneOtp.trim());
+      await refreshProfile();
+      setPhoneOtp("");
+      setPhoneStep("idle");
+      setSuccess("Phone updated");
+    } catch (e) {
+      setError("Invalid OTP");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
-    <View>
-      <View style={{ marginBottom: 18 }}>
-        <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Profile Photo</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 16, marginTop: 12 }}>
-          <ClaySurface surface="primary" radius={40} style={styles.avatarLg}>
-            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 22, color: colors.primaryForeground }}>
-              {initials(fullName || profile.full_name)}
-            </Text>
-          </ClaySurface>
-          <View style={{ flex: 1 }}>
-            <ClayButton onPress={() => Alert.alert("Coming soon", "Photo upload will connect to storage in a later phase.")}>
-              <Camera size={14} color={colors.foreground} />
-              <BtnLabel>Change Photo</BtnLabel>
-            </ClayButton>
-            <Text style={[styles.hint, { color: colors.mutedForeground, marginTop: 8 }]}>JPG, PNG up to 5 MB</Text>
-          </View>
+    <View style={styles.root}>
+      <SettingsCard title="Personal details" subtitle="Your name, email and phone number.">
+        <View style={styles.field}>
+          <FieldLabel>Full name</FieldLabel>
+          <ClayInput
+            value={fullName}
+            onChangeText={setFullName}
+            placeholder="Enter your name"
+            autoCapitalize="words"
+          />
         </View>
-      </View>
-
-      <SettingsCard title="Full Name">
-        <View style={{ flexDirection: "row", gap: 10, alignItems: "flex-end" }}>
-          <View style={{ flex: 1 }}>
-            <ClayInput value={fullName} onChangeText={setFullName} placeholder="Your full name" />
-          </View>
-          <ClayButton
-            onPress={async () => {
-              if (!fullName.trim()) return;
-              try {
-                await db.updateProfileFields(user.id, { full_name: fullName.trim() });
-                await refreshProfile();
-                Alert.alert("Saved", "Name updated");
-              } catch (e) {
-                Alert.alert("Save failed", e instanceof Error ? e.message : "Try again");
-              }
-            }}
-          >
-            <Save size={14} color={colors.foreground} />
-            <BtnLabel>Save</BtnLabel>
+        <View style={{ marginTop: 16 }}>
+          <FieldLabel>Email</FieldLabel>
+          {emailStep === "idle" ? (
+            <>
+              <ClayInput
+                value={newEmail}
+                onChangeText={setNewEmail}
+                placeholder={profile?.email ?? "Add email"}
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
+              {profile?.email && (
+                <Text style={{ ...styles.hint,  color: colors.mutedForeground, marginTop: 4  }}>
+                  Current: {profile.email}
+                </Text>
+              )}
+              <View style={{ marginTop: 12, flexDirection: "row", gap: 8 }}>
+                <ClayButton size="sm" onPress={requestEmailOtp}>
+                  <BtnLabel>Send OTP</BtnLabel>
+                </ClayButton>
+              </View>
+            </>
+          ) : (
+            <>
+              <ClayInput
+                value={emailOtp}
+                onChangeText={setEmailOtp}
+                placeholder="Enter 6-digit OTP"
+                keyboardType="numeric"
+                maxLength={6}
+              />
+              <View style={{ marginTop: 12, flexDirection: "row", gap: 8 }}>
+                <ClayButton size="sm" onPress={verifyEmailOtp} disabled={saving}>
+                  <BtnLabel>{saving ? "Verifying..." : "Verify OTP"}</BtnLabel>
+                </ClayButton>
+                <ClayButton size="sm" variant="ghost" onPress={() => setEmailStep("idle")}>
+                  <BtnLabel color={colors.mutedForeground}>Cancel</BtnLabel>
+                </ClayButton>
+              </View>
+            </>
+          )}
+        </View>
+        <View style={{ marginTop: 16 }}>
+          <FieldLabel>Phone</FieldLabel>
+          {phoneStep === "idle" ? (
+            <>
+              <ClayInput
+                value={phone}
+                onChangeText={setPhone}
+                placeholder={formatPhoneDisplay(profile?.phone) ?? "Add phone"}
+                keyboardType="phone-pad"
+                maxLength={10}
+              />
+              {profile?.phone && (
+                <Text style={{ ...styles.hint,  color: colors.mutedForeground, marginTop: 4  }}>
+                  Current: {formatPhoneDisplay(profile.phone)}
+                </Text>
+              )}
+              <View style={{ marginTop: 12, flexDirection: "row", gap: 8 }}>
+                <ClayButton size="sm" onPress={requestPhoneOtp}>
+                  <BtnLabel>Send OTP</BtnLabel>
+                </ClayButton>
+              </View>
+            </>
+          ) : (
+            <>
+              <ClayInput
+                value={phoneOtp}
+                onChangeText={setPhoneOtp}
+                placeholder="Enter 6-digit OTP"
+                keyboardType="numeric"
+                maxLength={6}
+              />
+              <View style={{ marginTop: 12, flexDirection: "row", gap: 8 }}>
+                <ClayButton size="sm" onPress={verifyPhoneOtp} disabled={saving}>
+                  <BtnLabel>{saving ? "Verifying..." : "Verify OTP"}</BtnLabel>
+                </ClayButton>
+                <ClayButton size="sm" variant="ghost" onPress={() => setPhoneStep("idle")}>
+                  <BtnLabel color={colors.mutedForeground}>Cancel</BtnLabel>
+                </ClayButton>
+              </View>
+            </>
+          )}
+        </View>
+        {error && (
+          <Text style={{ ...styles.error, color: colors.destructive, marginTop: 12 }}>{error}</Text>
+        )}
+        {success && (
+          <Text style={{ ...styles.success, color: colors.success, marginTop: 12 }}>{success}</Text>
+        )}
+        <View style={{ marginTop: 16, flexDirection: "row", gap: 8 }}>
+          <ClayButton onPress={handleSaveName} disabled={saving || fullName === profile?.full_name}>
+            <BtnLabel>{saving ? "Saving..." : "Save name"}</BtnLabel>
           </ClayButton>
         </View>
       </SettingsCard>
 
-      <SettingsCard title="Email Address" subtitle={`Current: ${profile.email ?? "—"}`}>
-        {emailStep === "idle" ? (
-          <View style={{ flexDirection: "row", gap: 10, alignItems: "flex-end" }}>
-            <View style={{ flex: 1 }}>
-              <ClayInput
-                value={newEmail}
-                onChangeText={setNewEmail}
-                placeholder="New email"
-                keyboardType="email-address"
-                autoCapitalize="none"
-              />
-            </View>
-            <ClayButton
-              onPress={() => {
-                if (!newEmail.includes("@")) {
-                  Alert.alert("Invalid", "Enter a valid email");
-                  return;
-                }
-                setEmailStep("otp");
-              }}
-            >
-              <BtnLabel>Change</BtnLabel>
-            </ClayButton>
+      <SettingsCard title="Avatar" subtitle="Your initials are used as your avatar.">
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+          <ClaySurface surface="primary" radius={40} style={styles.avatar}>
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 24, color: colors.primaryForeground }}>
+              {initials(profile?.full_name ?? "Peyren")}
+            </Text>
+          </ClaySurface>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ ...styles.avatarName,  color: colors.foreground  }}>{profile?.full_name ?? "Peyren"}</Text>
+            <Text style={{ ...styles.hint,  color: colors.mutedForeground  }}>Auto-generated from your name</Text>
           </View>
-        ) : (
-          <View style={{ gap: 10 }}>
-            <ClayInput
-              label="Confirm code"
-              value={emailOtp}
-              onChangeText={setEmailOtp}
-              placeholder="Enter confirmation"
-              keyboardType="number-pad"
-            />
-            <View style={{ flexDirection: "row", gap: 10 }}>
-              <ClayButton
-                onPress={async () => {
-                  try {
-                    await db.updateProfileFields(user.id, { email: newEmail.trim() });
-                    await refreshProfile();
-                    setEmailStep("idle");
-                    setNewEmail("");
-                    setEmailOtp("");
-                    Alert.alert("Saved", "Email updated");
-                  } catch (e) {
-                    Alert.alert("Save failed", e instanceof Error ? e.message : "Try again");
-                  }
-                }}
-              >
-                <BtnLabel>Confirm</BtnLabel>
-              </ClayButton>
-              <ClayButton
-                variant="ghost"
-                onPress={() => {
-                  setEmailStep("idle");
-                  setEmailOtp("");
-                }}
-              >
-                <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 12, color: colors.mutedForeground }}>← Cancel</Text>
-              </ClayButton>
-            </View>
-          </View>
-        )}
-      </SettingsCard>
-
-      <SettingsCard title="Phone Number" subtitle={`Current: ${formatPhoneDisplay(profile.phone) ?? "Not set"}`}>
-        <ClayButton
-          onPress={() =>
-            Alert.alert("Verify on web", "Phone changes require MSG91 OTP verification. Please update and verify your phone on the Peyren web app.")
-          }
-        >
-          <Phone size={14} color={colors.foreground} />
-          <BtnLabel>Change Phone Number</BtnLabel>
-        </ClayButton>
-      </SettingsCard>
-
-      <SettingsCard title="Account Type">
-        <ClayBadge tone="accent">{profile.role}</ClayBadge>
+        </View>
       </SettingsCard>
     </View>
   );
@@ -236,310 +305,232 @@ export function ProfileSettings() {
 
 export function SecuritySettings({ onSignedOut }: { onSignedOut: () => void }) {
   const { colors } = useAppState();
-  const { signOut } = useAuth();
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
-  const [currentPwd, setCurrentPwd] = useState("");
-  const [newPwd, setNewPwd] = useState("");
-  const [confirmPwd, setConfirmPwd] = useState("");
-  const [deleteStep, setDeleteStep] = useState<"idle" | "confirm">("idle");
-  const [deleteInput, setDeleteInput] = useState("");
+  const { user, signOut } = useAuth();
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
-  const pwdField = (
-    label: string,
-    value: string,
-    setValue: (v: string) => void,
-    show: boolean,
-    setShow: (v: boolean) => void,
-    placeholder: string,
-  ) => (
-    <View style={{ marginBottom: 12 }}>
-      <FieldLabel>{label}</FieldLabel>
-      <View style={{ position: "relative" }}>
-        <ClayInput value={value} onChangeText={setValue} placeholder={placeholder} secureTextEntry={!show} />
-        <Pressable onPress={() => setShow(!show)} style={{ position: "absolute", right: 14, top: 14 }}>
-          {show ? <EyeOff size={15} color={colors.mutedForeground} /> : <Eye size={15} color={colors.mutedForeground} />}
-        </Pressable>
-      </View>
-    </View>
-  );
+  const handleChangePassword = async () => {
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      setError("All fields are required");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("New passwords do not match");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError("Password must be at least 8 characters");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await db.changePassword(user!.id, currentPassword, newPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setSuccess("Password changed");
+    } catch (e) {
+      setError("Current password is incorrect");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut();
+    onSignedOut();
+  };
 
   return (
-    <View>
-      <SettingsCard title="Change Password">
-        {pwdField("Current password", currentPwd, setCurrentPwd, showCurrent, setShowCurrent, "Enter current password")}
-        {pwdField("New password", newPwd, setNewPwd, showNew, setShowNew, "Min. 8 characters")}
-        {pwdField("Confirm new password", confirmPwd, setConfirmPwd, showConfirm, setShowConfirm, "Repeat new password")}
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-          <Pressable
-            onPress={() => Alert.alert("Reset", "Use the web app or “Forgot password” on the login screen to reset.")}
-            style={{ flex: 1 }}
-          >
-            <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 11, color: colors.primary }}>
-              Forgot current password?
-            </Text>
-          </Pressable>
-          <ClayButton
-            onPress={() => {
-              if (!currentPwd || newPwd.length < 8) {
-                Alert.alert("Check fields", "Enter current password and a new password of at least 8 characters.");
-                return;
-              }
-              if (newPwd !== confirmPwd) {
-                Alert.alert("Mismatch", "Passwords do not match.");
-                return;
-              }
-              Alert.alert("Manage on web", "Password changes are managed via Supabase Auth on the web for now.");
-            }}
-          >
-            <Lock size={14} color={colors.foreground} />
-            <BtnLabel>Update</BtnLabel>
+    <View style={styles.root}>
+      <SettingsCard title="Change password" subtitle="Update your account password.">
+        <View style={styles.field}>
+          <FieldLabel>Current password</FieldLabel>
+          <ClayInput
+            value={currentPassword}
+            onChangeText={setCurrentPassword}
+            placeholder="Enter current password"
+            secureTextEntry
+          />
+        </View>
+        <View style={{ marginTop: 16 }}>
+          <FieldLabel>New password</FieldLabel>
+          <ClayInput
+            value={newPassword}
+            onChangeText={setNewPassword}
+            placeholder="Enter new password (min 8 chars)"
+            secureTextEntry
+          />
+        </View>
+        <View style={{ marginTop: 16 }}>
+          <FieldLabel>Confirm new password</FieldLabel>
+          <ClayInput
+            value={confirmPassword}
+            onChangeText={setConfirmPassword}
+            placeholder="Confirm new password"
+            secureTextEntry
+          />
+        </View>
+        {error && (
+          <Text style={{ ...styles.error, color: colors.destructive, marginTop: 12 }}>{error}</Text>
+        )}
+        {success && (
+          <Text style={{ ...styles.success, color: colors.success, marginTop: 12 }}>{success}</Text>
+        )}
+        <View style={{ marginTop: 16 }}>
+          <ClayButton onPress={handleChangePassword} disabled={saving}>
+            <BtnLabel>{saving ? "Saving..." : "Change password"}</BtnLabel>
           </ClayButton>
         </View>
       </SettingsCard>
 
-      <SettingsCard title="Active Sessions" subtitle="Signs you out from this device.">
-        <ClayButton
-          onPress={async () => {
-            await signOut();
-            onSignedOut();
-            Alert.alert("Signed out", "You have been signed out");
-          }}
-        >
-          <LogOut size={14} color={colors.foreground} />
+      <SettingsCard title="Sign out" subtitle="Sign out of your Peyren account." danger>
+        <ClayButton variant="danger" onPress={handleSignOut}>
           <BtnLabel>Sign out</BtnLabel>
         </ClayButton>
-      </SettingsCard>
-
-      <SettingsCard
-        danger
-        title="Danger Zone"
-        subtitle="Deactivating your account removes your access but preserves property records."
-      >
-        {deleteStep === "idle" ? (
-          <ClayButton variant="danger" onPress={() => setDeleteStep("confirm")}>
-            <BtnLabel color={colors.destructive}>Deactivate my account</BtnLabel>
-          </ClayButton>
-        ) : (
-          <View style={{ gap: 10 }}>
-            <Text style={[styles.hint, { color: colors.foreground }]}>
-              Type <Text style={{ fontFamily: "Nunito_800ExtraBold" }}>DELETE</Text> to confirm
-            </Text>
-            <ClayInput value={deleteInput} onChangeText={setDeleteInput} placeholder="DELETE" autoCapitalize="characters" />
-            <View style={{ flexDirection: "row", gap: 10 }}>
-              <ClayButton
-                variant="danger"
-                onPress={async () => {
-                  if (deleteInput !== "DELETE") return;
-                  await signOut();
-                  onSignedOut();
-                  Alert.alert("Signed out", "Contact support on web to fully deactivate.");
-                }}
-              >
-                <AlertTriangle size={14} color={colors.destructive} />
-                <BtnLabel color={colors.destructive}>Confirm</BtnLabel>
-              </ClayButton>
-              <ClayButton
-                variant="ghost"
-                onPress={() => {
-                  setDeleteStep("idle");
-                  setDeleteInput("");
-                }}
-              >
-                <BtnLabel color={colors.mutedForeground}>Cancel</BtnLabel>
-              </ClayButton>
-            </View>
-          </View>
-        )}
       </SettingsCard>
     </View>
   );
 }
 
 export function NotificationSettings({ role }: { role: UserRole }) {
-  const [notifPrefs, setNotifPrefs] = useState<NotifPrefs>(DEFAULT_NOTIFS);
+  const { colors } = useAppState();
+  const [prefs, setPrefs] = useState<NotifPrefs>(DEFAULT_NOTIFS);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    AsyncStorage.getItem(NOTIF_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        try {
-          setNotifPrefs({ ...DEFAULT_NOTIFS, ...JSON.parse(raw) });
-        } catch {
-          /* ignore */
-        }
-      })
-      .catch(() => {});
+    (async () => {
+      try {
+        const stored = await AsyncStorage.getItem(NOTIF_KEY);
+        if (stored) setPrefs({ ...DEFAULT_NOTIFS, ...JSON.parse(stored) });
+      } catch {}
+      setLoading(false);
+    })();
   }, []);
 
-  const toggle = (key: keyof NotifPrefs) => (v: boolean) => {
-    setNotifPrefs((prev) => {
-      const next = { ...prev, [key]: v };
-      AsyncStorage.setItem(NOTIF_KEY, JSON.stringify(next)).catch(() => {});
-      return next;
-    });
+  const updatePref = (key: keyof NotifPrefs, value: boolean) => {
+    const next = { ...prefs, [key]: value };
+    setPrefs(next);
+    AsyncStorage.setItem(NOTIF_KEY, JSON.stringify(next)).catch(() => {});
   };
 
+  if (loading) return <Text style={{ ...styles.hint,  color: colors.mutedForeground  }}>Loading...</Text>;
+
   return (
-    <View>
-      <SettingsCard title="Channels" subtitle="Choose how you want to receive notifications">
-        <ToggleRow label="Email Notifications" description="Receive updates and alerts via email" checked={notifPrefs.email_notifications} onChange={toggle("email_notifications")} />
-        <ToggleRow label="In-App Alerts" description="See notifications inside the app" checked={notifPrefs.push_notifications} onChange={toggle("push_notifications")} />
-        <ToggleRow label="WhatsApp Notifications" description="Get critical updates on WhatsApp" checked={notifPrefs.whatsapp_notifications} onChange={toggle("whatsapp_notifications")} />
+    <View style={styles.root}>
+      <SettingsCard title="Email notifications" subtitle="Receive updates via email.">
+        <ToggleRow label="All email notifications" description="Master switch for email updates" checked={prefs.email_notifications} onChange={(v) => updatePref("email_notifications", v)} />
+        <ToggleRow label="Rent due reminders" description="Get reminded before rent is due" checked={prefs.rent_due_reminders} onChange={(v) => updatePref("rent_due_reminders", v)} />
+        <ToggleRow label="Payment confirmations" description="Receive receipt when payment is recorded" checked={prefs.payment_confirmations} onChange={(v) => updatePref("payment_confirmations", v)} />
+        <ToggleRow label="Maintenance updates" description="Updates on maintenance requests" checked={prefs.maintenance_updates} onChange={(v) => updatePref("maintenance_updates", v)} />
+        <ToggleRow label="Tenant joined" description="New tenant join requests" checked={prefs.tenant_joined} onChange={(v) => updatePref("tenant_joined", v)} />
+        <ToggleRow label="App updates" description="New features and announcements" checked={prefs.app_updates} onChange={(v) => updatePref("app_updates", v)} />
       </SettingsCard>
 
-      <SettingsCard title="Reminders" subtitle="Automated reminders for important events">
-        <ToggleRow label="Rent Due Reminders" description="Notified before rent payment is due" checked={notifPrefs.rent_due_reminders} onChange={toggle("rent_due_reminders")} />
-        <ToggleRow label="Payment Confirmations" description="Alert when a payment is received or made" checked={notifPrefs.payment_confirmations} onChange={toggle("payment_confirmations")} />
-        <ToggleRow label="Maintenance Updates" description="Status changes on maintenance requests" checked={notifPrefs.maintenance_updates} onChange={toggle("maintenance_updates")} />
-        {role === "owner" ? (
-          <ToggleRow label="Tenant Joined" description="When a new tenant joins your property" checked={notifPrefs.tenant_joined} onChange={toggle("tenant_joined")} />
-        ) : null}
+      <SettingsCard title="Push notifications" subtitle="Receive updates on your device.">
+        <ToggleRow label="All push notifications" description="Master switch for push updates" checked={prefs.push_notifications} onChange={(v) => updatePref("push_notifications", v)} />
+        <ToggleRow label="Rent due reminders" description="Get reminded before rent is due" checked={prefs.rent_due_reminders} onChange={(v) => updatePref("rent_due_reminders", v)} />
+        <ToggleRow label="Payment confirmations" description="Receive receipt when payment is recorded" checked={prefs.payment_confirmations} onChange={(v) => updatePref("payment_confirmations", v)} />
+        <ToggleRow label="Maintenance updates" description="Updates on maintenance requests" checked={prefs.maintenance_updates} onChange={(v) => updatePref("maintenance_updates", v)} />
+        <ToggleRow label="Tenant joined" description="New tenant join requests" checked={prefs.tenant_joined} onChange={(v) => updatePref("tenant_joined", v)} />
+        <ToggleRow label="App updates" description="New features and announcements" checked={prefs.app_updates} onChange={(v) => updatePref("app_updates", v)} />
       </SettingsCard>
 
-      <SettingsCard title="System" subtitle="Platform and product updates">
-        <ToggleRow label="App Updates" description="News about new features and improvements" checked={notifPrefs.app_updates} onChange={toggle("app_updates")} />
-      </SettingsCard>
-    </View>
-  );
-}
-
-const LANGUAGES = [
-  { value: "en", label: "English" },
-  { value: "hi", label: "Hindi (हिंदी)" },
-  { value: "mr", label: "Marathi (मराठी)" },
-  { value: "gu", label: "Gujarati (ગુજરાતી)" },
-  { value: "ta", label: "Tamil (தமிழ்)" },
-  { value: "te", label: "Telugu (తెలుగు)" },
-];
-
-const CURRENCIES = [
-  { value: "INR", label: "₹ Indian Rupee" },
-  { value: "USD", label: "$ US Dollar" },
-  { value: "EUR", label: "€ Euro" },
-  { value: "GBP", label: "£ British Pound" },
-  { value: "AED", label: "د.إ UAE Dirham" },
-];
-
-const TIME_ZONES = [
-  { value: "Asia/Kolkata", label: "IST — India (UTC+5:30)" },
-  { value: "Asia/Dubai", label: "GST — Gulf (UTC+4)" },
-  { value: "Europe/London", label: "GMT — London (UTC+0)" },
-  { value: "America/New_York", label: "EST — New York (UTC-5)" },
-  { value: "America/Los_Angeles", label: "PST — Los Angeles (UTC-8)" },
-];
-
-function OptionPicker({
-  options,
-  value,
-  onChange,
-}: {
-  options: { value: string; label: string }[];
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  const { colors } = useAppState();
-  return (
-    <View style={{ gap: 8 }}>
-      {options.map((opt) => {
-        const active = opt.value === value;
-        return (
-          <Pressable
-            key={opt.value}
-            onPress={() => onChange(opt.value)}
-            style={[
-              styles.optionRow,
-              {
-                backgroundColor: active ? colors.primary + "18" : colors.muted,
-                borderColor: active ? colors.primary : colors.border,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                flex: 1,
-                fontFamily: "Nunito_600SemiBold",
-                fontSize: 13,
-                color: active ? colors.primary : colors.foreground,
-              }}
-            >
-              {opt.label}
-            </Text>
-            {active ? <Check size={14} color={colors.primary} /> : null}
-          </Pressable>
-        );
-      })}
+      {role === "owner" && (
+        <SettingsCard title="WhatsApp notifications" subtitle="Receive updates via WhatsApp (owner only).">
+          <ToggleRow label="WhatsApp notifications" description="Enable WhatsApp delivery for notifications" checked={prefs.whatsapp_notifications} onChange={(v) => updatePref("whatsapp_notifications", v)} />
+        </SettingsCard>
+      )}
     </View>
   );
 }
 
 export function PreferenceSettings() {
   const { colors, theme, setTheme } = useAppState();
-  const [userPrefs, setUserPrefs] = useState<UserPrefsLocal>(DEFAULT_USER_PREFS);
+  const [prefs, setPrefs] = useState<UserPrefsLocal>(DEFAULT_USER_PREFS);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    AsyncStorage.getItem(USER_PREFS_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        try {
-          setUserPrefs({ ...DEFAULT_USER_PREFS, ...JSON.parse(raw) });
-        } catch {
-          /* ignore */
-        }
-      })
-      .catch(() => {});
+    (async () => {
+      try {
+        const stored = await AsyncStorage.getItem(USER_PREFS_KEY);
+        if (stored) setPrefs({ ...DEFAULT_USER_PREFS, ...JSON.parse(stored) });
+      } catch {}
+      setLoading(false);
+    })();
   }, []);
 
-  const updateUserPrefs = (patch: Partial<UserPrefsLocal>) => {
-    setUserPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      AsyncStorage.setItem(USER_PREFS_KEY, JSON.stringify(next)).catch(() => {});
-      return next;
-    });
+  const updatePref = (key: keyof UserPrefsLocal, value: string) => {
+    const next = { ...prefs, [key]: value };
+    setPrefs(next);
+    AsyncStorage.setItem(USER_PREFS_KEY, JSON.stringify(next)).catch(() => {});
   };
 
+  if (loading) return <Text style={{ ...styles.hint,  color: colors.mutedForeground  }}>Loading...</Text>;
+
   return (
-    <View>
-      <SettingsCard title="Appearance" subtitle="Choose your preferred colour scheme">
-        <View style={{ flexDirection: "row", gap: 8 }}>
+    <View style={styles.root}>
+      <SettingsCard title="Language & region" subtitle="Customize how dates, times and currency appear.">
+        <View style={styles.field}>
+          <FieldLabel>Language</FieldLabel>
+          <ClayInput
+            value={prefs.language}
+            onChangeText={(v) => updatePref("language", v)}
+            placeholder="en"
+          />
+        </View>
+        <View style={{ marginTop: 16 }}>
+          <FieldLabel>Date format</FieldLabel>
+          <ClayInput
+            value={prefs.date_format}
+            onChangeText={(v) => updatePref("date_format", v)}
+            placeholder="DD/MM/YYYY"
+          />
+        </View>
+        <View style={{ marginTop: 16 }}>
+          <FieldLabel>Time format</FieldLabel>
+          <ClayInput
+            value={prefs.time_format}
+            onChangeText={(v) => updatePref("time_format", v)}
+            placeholder="12h"
+          />
+        </View>
+        <View style={{ marginTop: 16 }}>
+          <FieldLabel>Currency</FieldLabel>
+          <ClayInput
+            value={prefs.currency}
+            onChangeText={(v) => updatePref("currency", v)}
+            placeholder="INR"
+          />
+        </View>
+        <View style={{ marginTop: 16 }}>
+          <FieldLabel>Time zone</FieldLabel>
+          <ClayInput
+            value={prefs.time_zone}
+            onChangeText={(v) => updatePref("time_zone", v)}
+            placeholder="Asia/Kolkata"
+          />
+        </View>
+      </SettingsCard>
+
+      <SettingsCard title="Theme" subtitle="Choose your preferred color scheme.">
+        <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
           <ChoiceChip
             label="Light"
             active={theme === "light"}
-            icon={<Sun size={15} color={theme === "light" ? colors.primaryForeground : colors.mutedForeground} />}
             onPress={() => setTheme("light")}
           />
           <ChoiceChip
             label="Dark"
             active={theme === "dark"}
-            icon={<Moon size={15} color={theme === "dark" ? colors.primaryForeground : colors.mutedForeground} />}
             onPress={() => setTheme("dark")}
           />
         </View>
-      </SettingsCard>
-
-      <SettingsCard title="Language & Region">
-        <FieldLabel>Language</FieldLabel>
-        <OptionPicker options={LANGUAGES} value={userPrefs.language} onChange={(language) => updateUserPrefs({ language })} />
-        <View style={{ height: 14 }} />
-        <FieldLabel>Time Zone</FieldLabel>
-        <OptionPicker options={TIME_ZONES} value={userPrefs.time_zone} onChange={(time_zone) => updateUserPrefs({ time_zone })} />
-      </SettingsCard>
-
-      <SettingsCard title="Format & Currency">
-        <FieldLabel>Date Format</FieldLabel>
-        <View style={{ flexDirection: "row", gap: 8, marginBottom: 14 }}>
-          {(["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"] as const).map((fmt) => (
-            <ChoiceChip key={fmt} label={fmt} active={userPrefs.date_format === fmt} onPress={() => updateUserPrefs({ date_format: fmt })} />
-          ))}
-        </View>
-        <FieldLabel>Time Format</FieldLabel>
-        <View style={{ flexDirection: "row", gap: 8, marginBottom: 14 }}>
-          <ChoiceChip label="12-hour (AM/PM)" active={userPrefs.time_format === "12h"} onPress={() => updateUserPrefs({ time_format: "12h" })} />
-          <ChoiceChip label="24-hour" active={userPrefs.time_format === "24h"} onPress={() => updateUserPrefs({ time_format: "24h" })} />
-        </View>
-        <FieldLabel>Currency</FieldLabel>
-        <OptionPicker options={CURRENCIES} value={userPrefs.currency} onChange={(currency) => updateUserPrefs({ currency })} />
       </SettingsCard>
     </View>
   );
@@ -566,7 +557,7 @@ export function BillingSettings({ onOpenPlans }: { onOpenPlans: () => void }) {
           setSubscription(sub);
         }
       } catch (e) {
-        console.warn(e);
+        if (__DEV__) console.warn(e);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -582,13 +573,13 @@ export function BillingSettings({ onOpenPlans }: { onOpenPlans: () => void }) {
   }, [plans, subscription]);
 
   if (loading) {
-    return <Text style={[styles.hint, { color: colors.mutedForeground }]}>Loading billing…</Text>;
+    return <Text style={{ ...styles.hint,  color: colors.mutedForeground  }}>Loading billing...</Text>;
   }
 
   if (!currentPlan) {
     return (
       <SettingsCard title="Billing">
-        <Text style={[styles.hint, { color: colors.mutedForeground }]}>No active plan found. Manage billing on the web.</Text>
+        <Text style={{ ...styles.hint,  color: colors.mutedForeground  }}>No active plan found. Manage billing on the web.</Text>
         <View style={{ marginTop: 12 }}>
           <ClayButton onPress={onOpenPlans}>
             <BtnLabel>View plans</BtnLabel>
@@ -601,11 +592,11 @@ export function BillingSettings({ onOpenPlans }: { onOpenPlans: () => void }) {
   const limits = asLimits(currentPlan.limits);
 
   return (
-    <View>
+    <View style={styles.root}>
       <SettingsCard title="Current plan" subtitle="Your Peyren owner subscription (read-only on mobile).">
         <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 12 }}>
           <View />
-          <View style={[styles.iconWell, { backgroundColor: colors.primary + "1A" }]}>
+          <View style={{ ...styles.iconWell,  backgroundColor: colors.primary + "1A"  }}>
             <CreditCard size={16} color={colors.primary} />
           </View>
         </View>
@@ -617,8 +608,8 @@ export function BillingSettings({ onOpenPlans }: { onOpenPlans: () => void }) {
           <InfoTile label="Period start" value={formatDate(subscription?.current_period_start)} />
           <InfoTile label="Renews / ends" value={formatDate(subscription?.current_period_end)} />
         </View>
-        <View style={[styles.limitsBox, { backgroundColor: colors.muted, borderColor: colors.border }]}>
-          <Text style={[styles.fieldLabel, { color: colors.mutedForeground, marginBottom: 8 }]}>Plan limits</Text>
+        <View style={{ ...styles.limitsBox,  backgroundColor: colors.muted, borderColor: colors.border  }}>
+          <Text style={{ ...styles.fieldLabel,  color: colors.mutedForeground, marginBottom: 8  }}>Plan limits</Text>
           <View style={{ flexDirection: "row", gap: 8 }}>
             <LimitChip label="Buildings" value={limits.buildings} />
             <LimitChip label="Flats" value={limits.flats} />
@@ -655,23 +646,23 @@ export function BillingSettings({ onOpenPlans }: { onOpenPlans: () => void }) {
             >
               <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 8 }}>
                 <View>
-                  <Text style={[styles.planName, { color: colors.foreground }]}>{plan.name}</Text>
-                  <Text style={[styles.hint, { color: colors.mutedForeground }]}>{String(plan.billing_interval)}</Text>
+                  <Text style={{ ...styles.planName,  color: colors.foreground  }}>{plan.name}</Text>
+                  <Text style={{ ...styles.hint,  color: colors.mutedForeground  }}>{String(plan.billing_interval)}</Text>
                 </View>
-                {isCurrent ? <ClayBadge tone="success">Current</ClayBadge> : null}
+                {isCurrent && <ClayBadge tone="success">Current</ClayBadge>}
               </View>
-              <Text style={[styles.price, { color: colors.foreground }]}>
+              <Text style={{ ...styles.price,  color: colors.foreground  }}>
                 {formatInr(plan.price)}
                 <Text style={{ fontSize: 12, color: colors.mutedForeground }}>/mo</Text>
               </Text>
-              <Text style={[styles.hint, { color: colors.mutedForeground, marginTop: 6 }]}>
+              <Text style={{ ...styles.hint,  color: colors.mutedForeground, marginTop: 6  }}>
                 {planLimits.buildings} buildings · {planLimits.flats} flats · {planLimits.tenants} tenants
               </Text>
               <View style={{ marginTop: 10, gap: 6 }}>
                 {features.slice(0, 4).map((f) => (
-                  <View key={f} style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
-                    <Check size={12} color={colors.primary} style={{ marginTop: 2 }} />
-                    <Text style={[styles.hint, { color: colors.mutedForeground, flex: 1 }]}>{f}</Text>
+                  <View key={f} style={{ flexDirection: "row", gap: 8, alignItems: "flex-start", width: "100%", maxWidth: "100%" }}>
+                    <Check size={12} color={colors.primary} style={{ marginTop: 2, flexShrink: 0 }} />
+                    <Text style={{ ...styles.hint,  color: colors.mutedForeground, flex: 1, minWidth: 0  }}>{f}</Text>
                   </View>
                 ))}
               </View>
@@ -690,7 +681,7 @@ export function BillingSettings({ onOpenPlans }: { onOpenPlans: () => void }) {
 
       <SettingsCard title="Payment history" subtitle="Subscription payments recorded for your owner account.">
         <ClaySurface surface="inset" radius={14} style={{ padding: 16, alignItems: "center" }}>
-          <Text style={[styles.hint, { color: colors.mutedForeground }]}>No subscription payments yet.</Text>
+          <Text style={{ ...styles.hint,  color: colors.mutedForeground  }}>No subscription payments yet.</Text>
         </ClaySurface>
       </SettingsCard>
     </View>
@@ -700,8 +691,8 @@ export function BillingSettings({ onOpenPlans }: { onOpenPlans: () => void }) {
 function InfoTile({ label, value }: { label: string; value: string }) {
   const { colors } = useAppState();
   return (
-    <View style={[styles.infoTile, { backgroundColor: colors.muted, borderColor: colors.border }]}>
-      <Text style={[styles.fieldLabel, { color: colors.mutedForeground, marginBottom: 4 }]}>{label}</Text>
+    <View style={{ ...styles.infoTile,  backgroundColor: colors.muted, borderColor: colors.border  }}>
+      <Text style={{ ...styles.fieldLabel,  color: colors.mutedForeground, marginBottom: 4  }}>{label}</Text>
       <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 13, color: colors.foreground, textTransform: "capitalize" }}>
         {value}
       </Text>
@@ -712,9 +703,9 @@ function InfoTile({ label, value }: { label: string; value: string }) {
 function LimitChip({ label, value }: { label: string; value: number }) {
   const { colors } = useAppState();
   return (
-    <View style={[styles.limitChip, { backgroundColor: colors.card, borderColor: colors.border }]}>
+    <View style={{ ...styles.limitChip,  backgroundColor: colors.card, borderColor: colors.border  }}>
       <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 14, color: colors.foreground }}>{value}</Text>
-      <Text style={[styles.hint, { color: colors.mutedForeground }]}>{label}</Text>
+      <Text style={{ ...styles.hint,  color: colors.mutedForeground  }}>{label}</Text>
     </View>
   );
 }
@@ -747,46 +738,46 @@ export function SupportSettings() {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
 
   return (
-    <View>
-      <SettingsCard title="Get Help">
+    <View style={styles.root}>
+      <SettingsCard title="Help & Support" subtitle="Find answers or contact our team.">
         <HelpLinkRow
-          icon={<Mail size={15} color={colors.primary} />}
+          icon={<BookOpen size={16} color={colors.primary} />}
+          title="FAQs"
+          subtitle="Common questions about Peyren"
           iconBg={colors.primary + "1A"}
-          title="Email Support"
-          subtitle="support@peyren.com"
+          onPress={() => Linking.openURL("https://peyren.com/faq")}
+        />
+        <HelpLinkRow
+          icon={<Bug size={16} color={colors.primary} />}
+          title="Report a bug"
+          subtitle="Help us improve by reporting issues"
+          iconBg={colors.primary + "1A"}
+          onPress={() => Linking.openURL("https://peyren.com/bug-report")}
+        />
+        <HelpLinkRow
+          icon={<AlertTriangle size={16} color={colors.primary} />}
+          title="Contact support"
+          subtitle="Email us at support@peyren.com"
+          iconBg={colors.primary + "1A"}
           onPress={() => Linking.openURL("mailto:support@peyren.com")}
-        />
-        <HelpLinkRow
-          icon={<Bug size={15} color="#EA580C" />}
-          iconBg="#EA580C1A"
-          title="Report a Bug"
-          subtitle="Help us improve Peyren"
-          onPress={() => Alert.alert("Report a bug", "Email support@peyren.com with details.")}
-        />
-        <HelpLinkRow
-          icon={<BookOpen size={15} color="#2563EB" />}
-          iconBg="#2563EB1A"
-          title="Documentation"
-          subtitle="Guides and tutorials"
-          onPress={() => Alert.alert("Docs", "Documentation is available on the web.")}
         />
       </SettingsCard>
 
-      <SettingsCard title="Frequently Asked Questions">
-        {FAQS.map((faq, i) => {
-          const open = openFaq === i;
-          return (
-            <View key={faq.q} style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }}>
-              <Pressable onPress={() => setOpenFaq(open ? null : i)} style={{ flexDirection: "row", gap: 10, paddingVertical: 14 }}>
-                <Text style={{ flex: 1, fontFamily: "Nunito_700Bold", fontSize: 13, color: colors.foreground }}>{faq.q}</Text>
-                {open ? <ChevronUp size={15} color={colors.mutedForeground} /> : <ChevronDown size={15} color={colors.mutedForeground} />}
-              </Pressable>
-              {open ? (
-                <Text style={[styles.hint, { color: colors.mutedForeground, paddingBottom: 14, lineHeight: 18 }]}>{faq.a}</Text>
-              ) : null}
-            </View>
-          );
-        })}
+      <SettingsCard title="Frequently asked questions">
+        {FAQS.map((faq, index) => (
+          <View key={index} style={styles.faqItem}>
+            <Pressable
+              onPress={() => setOpenFaq(openFaq === index ? null : index)}
+              style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}
+            >
+              <Text style={{ ...styles.faqQ,  color: colors.foreground  }}>{faq.q}</Text>
+              {openFaq === index ? <ChevronUp size={18} color={colors.mutedForeground} /> : <ChevronDown size={18} color={colors.mutedForeground} />}
+            </Pressable>
+            {openFaq === index && (
+              <Text style={{ ...styles.faqA, color: colors.mutedForeground, marginTop: 8 }}>{faq.a}</Text>
+            )}
+          </View>
+        ))}
       </SettingsCard>
     </View>
   );
@@ -794,143 +785,123 @@ export function SupportSettings() {
 
 export function AboutSettings() {
   const { colors } = useAppState();
+
   return (
-    <View>
-      <SettingsCard>
-        <View style={{ alignItems: "center", paddingVertical: 8 }}>
-          <ClaySurface surface="primary" radius={18} style={{ width: 52, height: 52, alignItems: "center", justifyContent: "center" }}>
-            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 22, color: colors.primaryForeground }}>P</Text>
+    <View style={styles.root}>
+      <SettingsCard title="About Peyren" subtitle="Version 0.1.0">
+        <View style={{ alignItems: "center", gap: 12 }}>
+          <ClaySurface surface="primary" radius={24} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}>
+            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 24, color: colors.primaryForeground }}>P</Text>
           </ClaySurface>
-          <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 22, color: colors.foreground, marginTop: 12 }}>Peyren</Text>
-          <Text style={[styles.hint, { color: colors.mutedForeground, marginTop: 4 }]}>Property Management Platform</Text>
-          <View style={{ marginTop: 12 }}>
-            <ClayBadge>Version 0.1.0</ClayBadge>
-          </View>
-          <Text style={[styles.hint, { color: colors.mutedForeground, marginTop: 14, textAlign: "center", lineHeight: 18 }]}>
-            Peyren helps property owners manage buildings, tenants, leases, billing, and payments.
-          </Text>
+          <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 22, color: colors.foreground }}>Peyren</Text>
+          <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.mutedForeground }}>Property management made simple</Text>
+          <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground, marginTop: 8 }}>Version 0.1.0</Text>
+        </View>
+        <View style={{ marginTop: 16, flexDirection: "row", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+          <ClayButton variant="ghost" size="sm" onPress={() => Linking.openURL("https://peyren.com/privacy")}>
+            <BtnLabel color={colors.mutedForeground}>Privacy Policy</BtnLabel>
+          </ClayButton>
+          <ClayButton variant="ghost" size="sm" onPress={() => Linking.openURL("https://peyren.com/terms")}>
+            <BtnLabel color={colors.mutedForeground}>Terms of Service</BtnLabel>
+          </ClayButton>
         </View>
       </SettingsCard>
 
-      <SettingsCard title="Legal">
+      <SettingsCard title="Legal & Compliance">
         <HelpLinkRow
-          icon={<Shield size={15} color={colors.mutedForeground} />}
-          iconBg={colors.muted}
+          icon={<FileText size={16} color={colors.primary} />}
           title="Privacy Policy"
-          subtitle="peyren.com/privacy"
+          subtitle="How we handle your data"
+          iconBg={colors.primary + "1A"}
           onPress={() => Linking.openURL("https://peyren.com/privacy")}
         />
         <HelpLinkRow
-          icon={<FileText size={15} color={colors.mutedForeground} />}
-          iconBg={colors.muted}
+          icon={<FileText size={16} color={colors.primary} />}
           title="Terms of Service"
-          subtitle="peyren.com/terms"
+          subtitle="Your agreement with Peyren"
+          iconBg={colors.primary + "1A"}
           onPress={() => Linking.openURL("https://peyren.com/terms")}
+        />
+        <HelpLinkRow
+          icon={<Shield size={16} color={colors.primary} />}
+          title="Security"
+          subtitle="Security practices and reporting"
+          iconBg={colors.primary + "1A"}
+          onPress={() => Linking.openURL("https://peyren.com/security")}
         />
       </SettingsCard>
 
-      <SettingsCard title="Built with">
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          {["Expo", "React Native", "TypeScript", "Expo Router", "Supabase"].map((tech) => (
-            <View
-              key={tech}
-              style={{
-                paddingHorizontal: 12,
-                paddingVertical: 6,
-                borderRadius: 999,
-                backgroundColor: colors.muted,
-                borderWidth: 1,
-                borderColor: colors.border,
-              }}
-            >
-              <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 11, color: colors.mutedForeground }}>{tech}</Text>
-            </View>
-          ))}
-        </View>
+      <SettingsCard title="Open source licenses" subtitle="Third-party libraries used in this app.">
+        <ClaySurface surface="inset" radius={14} style={{ padding: 16 }}>
+          <Text style={{ ...styles.hint,  color: colors.mutedForeground  }}>This app uses open source software. Full license list available on GitHub.</Text>
+        </ClaySurface>
       </SettingsCard>
-
-      <Text style={{ textAlign: "center", fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground }}>
-        © {new Date().getFullYear()} Peyren. All rights reserved.
-      </Text>
     </View>
   );
 }
 
-/** Live plan badge for owner settings home. */
 export function usePlanBadge() {
   const { user } = useAuth();
   const [badge, setBadge] = useState<{ name: string; price: string } | null>(null);
-
-  const load = useCallback(async () => {
-    if (!user) {
-      setBadge(null);
-      return;
-    }
-    try {
-      const [plans, sub] = await Promise.all([db.listActivePlans(), db.currentSubscription(user.id)]);
-      const plan = sub?.plan ?? plans.find((p) => p.id === sub?.plan_id) ?? plans[0];
-      if (!plan) {
-        setBadge(null);
-        return;
-      }
-      setBadge({ name: plan.name, price: `${formatInr(plan.price)}/mo` });
-    } catch {
-      setBadge(null);
-    }
-  }, [user]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let cancelled = false;
+    (async () => {
+      if (!user) {
+        setLoading(false);
+        return;
+      }
+      try {
+        const sub = await db.currentSubscription(user.id);
+        if (!cancelled && sub?.plan) {
+          setBadge({ name: sub.plan.name, price: `${inr(sub.plan.price)}/mo` });
+        }
+      } catch (e) {
+        if (__DEV__) console.warn(e);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   return badge;
 }
 
-export { formatPhoneDisplay };
-
 const styles = StyleSheet.create({
-  sectionTitle: { fontFamily: "Nunito_800ExtraBold", fontSize: 14 },
+  root: { width: "100%", maxWidth: "100%", boxSizing: "border-box" },
+  field: { width: "100%", maxWidth: "100%" },
+  avatar: { alignItems: "center", justifyContent: "center" },
+  avatarName: { fontFamily: "Nunito_800ExtraBold", fontSize: 18 },
   hint: { fontFamily: "Nunito_500Medium", fontSize: 12 },
-  avatarLg: { width: 80, height: 80, alignItems: "center", justifyContent: "center" },
-  optionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  iconWell: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  error: { fontFamily: "Nunito_500Medium", fontSize: 12 },
+  success: { fontFamily: "Nunito_500Medium", fontSize: 12 },
+  iconWell: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   tileGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   infoTile: {
-    width: "47%",
-    flexGrow: 1,
+    flex: 1,
+    minWidth: 100,
+    padding: 12,
+    borderRadius: 12,
     borderWidth: 1,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
   },
-  fieldLabel: { fontFamily: "Nunito_700Bold", fontSize: 11, textTransform: "uppercase", letterSpacing: 0.6 },
-  limitsBox: { marginTop: 12, borderWidth: 1, borderRadius: 14, padding: 12 },
+  fieldLabel: { fontFamily: "Nunito_700Bold", fontSize: 11, textTransform: "uppercase", letterSpacing: 0.4 },
+  limitsBox: { padding: 12, borderRadius: 12, borderWidth: 1 },
   limitChip: {
     flex: 1,
-    borderWidth: 1,
+    padding: 10,
     borderRadius: 12,
-    paddingVertical: 10,
-    alignItems: "center",
-  },
-  planCard: {
     borderWidth: 1,
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 12,
+    alignItems: "center",
+    gap: 4,
   },
+  planCard: { borderWidth: 1, borderRadius: 16, padding: 16, marginBottom: 12, width: "100%", maxWidth: "100%", boxSizing: "border-box" },
   planName: { fontFamily: "Nunito_800ExtraBold", fontSize: 15 },
   price: { fontFamily: "Baloo2_800ExtraBold", fontSize: 22 },
+  faqItem: { marginBottom: 8 },
+  faqQ: { fontFamily: "Nunito_700Bold", fontSize: 14, flex: 1, minWidth: 0 },
+  faqA: { fontFamily: "Nunito_500Medium", fontSize: 13, lineHeight: 20 },
 });

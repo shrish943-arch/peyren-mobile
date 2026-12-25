@@ -4,6 +4,20 @@ apply plugin: "com.facebook.react"
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 
+def releaseProperties = new Properties()
+def releasePropertiesFile = new File(rootDir, "keystore.properties")
+if (releasePropertiesFile.exists()) {
+    releasePropertiesFile.withInputStream { releaseProperties.load(it) }
+}
+def releaseStoreFile = System.getenv("PEYREN_RELEASE_STORE_FILE") ?: releaseProperties.getProperty("storeFile")
+def releaseStorePassword = System.getenv("PEYREN_RELEASE_STORE_PASSWORD") ?: releaseProperties.getProperty("storePassword")
+def releaseKeyAlias = System.getenv("PEYREN_RELEASE_KEY_ALIAS") ?: releaseProperties.getProperty("keyAlias")
+def releaseKeyPassword = System.getenv("PEYREN_RELEASE_KEY_PASSWORD") ?: releaseProperties.getProperty("keyPassword")
+def hasReleaseSigning = [releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword].every {
+    it != null && !it.toString().trim().isEmpty()
+}
+def releaseKeystoreFile = hasReleaseSigning ? file(releaseStoreFile) : null
+
 /**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
@@ -92,7 +106,7 @@ android {
         applicationId 'app.peyren.mobile'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
+        versionCode 2
         versionName "1.0.0"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
@@ -104,15 +118,22 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            if (!hasReleaseSigning) {
+                throw new GradleException("Release signing credentials are missing.")
+            }
+            storeFile releaseKeystoreFile
+            storePassword releaseStorePassword
+            keyAlias releaseKeyAlias
+            keyPassword releaseKeyPassword
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds

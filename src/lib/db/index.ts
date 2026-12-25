@@ -10,6 +10,7 @@ import type {
   SubscriptionWithPlan,
   Tenant,
 } from "@/data/types";
+import type { ReadingWindowStatus } from "@/data/types";
 import { isMoveOutRequest } from "@/data/types";
 import { supabase } from "@/lib/supabase";
 
@@ -612,15 +613,9 @@ export async function billsOfTenant(tenantId: string) {
 }
 
 export async function markBillPaid(billId: string, method: "manual" | "razorpay" = "manual") {
-  const { error } = await supabase
-    .from("bills")
-    .update({
-      status: "paid",
-      payment_method: method,
-      razorpay_payment_id: method === "razorpay" ? `pay_local_${Date.now()}` : null,
-    })
-    .eq("id", billId);
-  if (error) throw error;
+  // Use new immutable version
+  const result = await markBillPaidImmutable(billId, method, method === "razorpay" ? `pay_local_${Date.now()}` : null);
+  if (!result.success) throw new Error(result.error);
 }
 
 export async function lockBill(billId: string) {
@@ -643,6 +638,42 @@ export async function listOwnerBills(ownerId: string, month?: string) {
   const { data, error } = await q.order("created_at", { ascending: false });
   if (error) throw error;
   return (data ?? []) as Bill[];
+}
+
+// ── Owner dashboard (single portfolio fetch, no duplicate building/flat reads) ──
+
+export async function ownerDashboardSnapshot(ownerId: string) {
+  const buildings = await listOwnerBuildings(ownerId);
+  const flatGroups = await Promise.all(buildings.map((building) => flatsOfBuilding(building.id)));
+  const flats = flatGroups.flat();
+  const buildingIds = buildings.map((building) => building.id);
+  const flatIds = flats.map((flat) => flat.id);
+
+  const [tenantRes, billRes, joinRes] = await Promise.all([
+    flatIds.length
+      ? supabase.from("tenants").select("*").in("flat_id", flatIds)
+      : Promise.resolve({ data: [], error: null }),
+    flatIds.length
+      ? supabase.from("bills").select("*").in("flat_id", flatIds).order("created_at", { ascending: false })
+      : Promise.resolve({ data: [], error: null }),
+    buildingIds.length
+      ? supabase.from("join_requests").select("*").in("building_id", buildingIds).eq("status", "pending").order("created_at", { ascending: false })
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  for (const [label, result] of Object.entries({ tenants: tenantRes, bills: billRes, requests: joinRes })) {
+    if (result.error) throw new Error(`${label}: ${result.error.message}`);
+  }
+
+  const requests = (joinRes.data ?? []) as JoinRequest[];
+  return {
+    buildings,
+    flats,
+    tenants: (tenantRes.data ?? []) as Tenant[],
+    bills: (billRes.data ?? []) as Bill[],
+    joins: requests.filter((request) => !isMoveOutRequest(request)),
+    moves: requests.filter((request) => isMoveOutRequest(request)),
+  };
 }
 
 // ── Messages ───────────────────────────────────────────────
@@ -716,4 +747,203 @@ export async function updateProfileFields(
 ) {
   const { error } = await supabase.from("user_profiles").update(patch).eq("id", userId);
   if (error) throw error;
+}
+
+/** Alias used by Settings screen. */
+export async function updateProfile(userId: string, patch: Partial<{ full_name: string }>) {
+  return updateProfileFields(userId, patch);
+}
+
+/** Request email change OTP via Supabase Auth. */
+export async function requestEmailOtp(userId: string, newEmail: string) {
+  const { error } = await supabase.auth.updateUser({ email: newEmail });
+  if (error) throw error;
+}
+
+/** Verify email change OTP via Supabase Auth. */
+export async function verifyEmailOtp(userId: string, newEmail: string, otp: string) {
+  const { error } = await supabase.auth.verifyOtp({ email: newEmail, token: otp, type: "email_change" });
+  if (error) throw error;
+}
+
+/** Request phone change OTP via Supabase Auth. */
+export async function requestPhoneOtp(userId: string, phone: string) {
+  const { error } = await supabase.auth.updateUser({ phone });
+  if (error) throw error;
+}
+
+/** Verify phone change OTP via Supabase Auth. */
+export async function verifyPhoneOtp(userId: string, phone: string, otp: string) {
+  const { error } = await supabase.auth.verifyOtp({ phone, token: otp, type: "phone_change" });
+  if (error) throw error;
+}
+
+/** Change password via Supabase Auth. */
+export async function changePassword(userId: string, currentPassword: string, newPassword: string) {
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) throw error;
+}
+
+// ── Reading Window & Carry-Forward Billing ──────────────────
+
+export interface CarryForwardCalculation {
+  success: boolean;
+  last_reading_value?: number;
+  last_reading_month?: string;
+  current_reading_value?: number;
+  units_consumed?: number;
+  rate_per_unit?: number;
+  electricity_charge?: number;
+  months_covered?: string[];
+  last_billed_reading_id?: string;
+  error?: string;
+}
+
+export interface SubmitReadingResult {
+  success: boolean;
+  reading?: ElectricityMeter;
+  units_consumed?: number;
+  electricity_charge?: number;
+  total_amount?: number;
+  months_covered?: string[];
+  window_status?: string;
+  error?: string;
+}
+
+/** Get reading window status for a flat and month (server-authoritative, IST). */
+export async function getReadingWindowStatus(
+  flatId: string,
+  month: string  // YYYY-MM format
+): Promise<ReadingWindowStatus> {
+  const { data, error } = await supabase.rpc("get_reading_window_status", {
+    p_flat_id: flatId,
+    p_month: month,
+  });
+  if (error) throw error;
+  return data as ReadingWindowStatus;
+}
+
+/** Get last confirmed reading before a given month. */
+export async function getLastConfirmedReading(
+  flatId: string,
+  beforeMonth: string  // YYYY-MM format
+): Promise<ElectricityMeter | null> {
+  const { data, error } = await supabase.rpc("get_last_confirmed_reading", {
+    p_flat_id: flatId,
+    p_before_month: beforeMonth,
+  });
+  if (error) throw error;
+  return (data as ElectricityMeter[])?.[0] ?? null;
+}
+
+/** Calculate carry-forward electricity charge from last confirmed reading. */
+export async function calculateCarryForwardCharge(
+  flatId: string,
+  currentReadingValue: number,
+  currentMonth: string  // YYYY-MM format
+): Promise<CarryForwardCalculation> {
+  const { data, error } = await supabase.rpc("calculate_carry_forward_charge", {
+    p_flat_id: flatId,
+    p_current_reading_value: currentReadingValue,
+    p_current_month: currentMonth,
+  });
+  if (error) throw error;
+  return data as CarryForwardCalculation;
+}
+
+/** Submit monthly reading with window enforcement and carry-forward support. */
+export async function submitMonthlyReadingWithWindow(input: {
+  flatId: string;
+  submittedBy: string;
+  readingValue: number;
+  month: string;  // YYYY-MM format
+  photoUrl: string;
+}): Promise<SubmitReadingResult> {
+  const { data, error } = await supabase.rpc("submit_monthly_reading_with_window", {
+    p_flat_id: input.flatId,
+    p_submitted_by: input.submittedBy,
+    p_reading_value: input.readingValue,
+    p_month: input.month,
+    p_photo_url: input.photoUrl,
+  });
+  if (error) throw error;
+  return data as SubmitReadingResult;
+}
+
+/** Mark reading as missed (called after grace period expires). */
+export async function markReadingMissed(
+  flatId: string,
+  month: string  // YYYY-MM format
+): Promise<{ success: boolean; reading_id?: string; bill_id?: string; message?: string; error?: string }> {
+  const { data, error } = await supabase.rpc("mark_reading_missed", {
+    p_flat_id: flatId,
+    p_month: month,
+  });
+  if (error) throw error;
+  return data as { success: boolean; reading_id?: string; bill_id?: string; message?: string; error?: string };
+}
+
+/** Request reading correction (owner). */
+export async function requestReadingCorrection(
+  billId: string,
+  reason: string
+): Promise<{ success: boolean; correction_id?: string; message?: string; error?: string }> {
+  const { data, error } = await supabase.rpc("request_reading_correction", {
+    p_bill_id: billId,
+    p_reason: reason,
+  });
+  if (error) throw error;
+  return data as { success: boolean; correction_id?: string; message?: string; error?: string };
+}
+
+/** Submit corrected reading (tenant). */
+export async function submitCorrectedReading(
+  correctionId: string,
+  newReadingValue: number,
+  photoUrl: string
+): Promise<{ success: boolean; message?: string; reading?: ElectricityMeter; error?: string }> {
+  const { data, error } = await supabase.rpc("submit_corrected_reading", {
+    p_correction_id: correctionId,
+    p_new_reading_value: newReadingValue,
+    p_photo_url: photoUrl,
+  });
+  if (error) throw error;
+  return data as { success: boolean; message?: string; reading?: ElectricityMeter; error?: string };
+}
+
+/** Finalize bill (owner review before payment). */
+export async function finalizeBill(
+  billId: string
+): Promise<{ success: boolean; message?: string; error?: string }> {
+  const { data, error } = await supabase.rpc("finalize_bill", {
+    p_bill_id: billId,
+  });
+  if (error) throw error;
+  return data as { success: boolean; message?: string; error?: string };
+}
+
+/** Mark bill as paid and immutable. */
+export async function markBillPaidImmutable(
+  billId: string,
+  method: "manual" | "razorpay" = "manual",
+  razorpayPaymentId?: string | null
+): Promise<{ success: boolean; message?: string; error?: string }> {
+  const { data, error } = await supabase.rpc("mark_bill_paid_immutable", {
+    p_bill_id: billId,
+    p_method: method,
+    p_razorpay_payment_id: razorpayPaymentId,
+  });
+  if (error) throw error;
+  return data as { success: boolean; message?: string; error?: string };
+}
+
+/** Get reading corrections for a bill. */
+export async function getReadingCorrections(billId: string) {
+  const { data, error } = await supabase
+    .from("reading_corrections")
+    .select("*")
+    .eq("bill_id", billId)
+    .order("requested_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as import("@/data/types").ReadingCorrection[];
 }

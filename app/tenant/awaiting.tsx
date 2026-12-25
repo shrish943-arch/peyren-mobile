@@ -33,7 +33,7 @@ export default function AwaitingScreen() {
         setBuilding(null);
       }
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
     }

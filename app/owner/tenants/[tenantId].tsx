@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, ScrollView, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ArrowLeft, Briefcase, Mail, MessageCircle, Phone, Receipt } from "lucide-react-native";
-import { BtnLabel, ClayBadge, ClayButton, ClayCard, IconWell } from "@/components/clay/clay";
+import { ArrowLeft, Briefcase, FileText, Mail, Maximize2, MessageCircle, Phone, Receipt } from "lucide-react-native";
+import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClaySurface, IconWell } from "@/components/clay/clay";
 import { Screen } from "@/components/clay/shell";
+import { GovernmentIdViewer } from "@/components/documents/GovernmentIdViewer";
 import type { Bill, Building, Flat, Tenant } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import * as db from "@/lib/db";
+import { createGovernmentIdSignedUrl, isPdfGovernmentId } from "@/lib/government-id";
 import { inr, monthShort } from "@/lib/format";
 import { initials } from "@/lib/theme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,10 +23,20 @@ export default function TenantDetail() {
   const [building, setBuilding] = useState<Building | null>(null);
   const [payments, setPayments] = useState<Bill[]>([]);
   const [loading, setLoading] = useState(true);
+  const [govtIdPath, setGovtIdPath] = useState<string | null>(null);
+  const [govtIdUrl, setGovtIdUrl] = useState<string | null>(null);
+  const [govtIdLoading, setGovtIdLoading] = useState(true);
+  const [govtIdError, setGovtIdError] = useState<string | null>(null);
+  const [viewerOpen, setViewerOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!tenantId) return;
     setLoading(true);
+    setGovtIdLoading(true);
+    setViewerOpen(false);
+    setGovtIdPath(null);
+    setGovtIdUrl(null);
+    setGovtIdError(null);
     try {
       const t = await db.getTenant(tenantId);
       setTenant(t);
@@ -33,17 +45,36 @@ export default function TenantDetail() {
         setFlat(await db.getFlat(t.flat_id));
         setBuilding(await db.buildingOfFlat(t.flat_id));
       }
+
+      try {
+        const joinRequest = await db.latestJoinForAuth(t.auth_user_id);
+        const path = joinRequest?.govt_id_url ?? "";
+        if (path) {
+          setGovtIdPath(path);
+          setGovtIdUrl(await createGovernmentIdSignedUrl(path));
+        }
+      } catch (e) {
+        setGovtIdError(e instanceof Error ? e.message : "Could not load the tenant's ID.");
+      } finally {
+        setGovtIdLoading(false);
+      }
+
       setPayments(await db.billsOfTenant(t.id));
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
+      setGovtIdLoading(false);
     }
   }, [tenantId]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  const openGovernmentId = () => {
+    if (govtIdUrl) setViewerOpen(true);
+  };
 
   if (loading) {
     return (
@@ -113,6 +144,62 @@ export default function TenantDetail() {
           <Contact icon={<Mail size={16} color={colors.mutedForeground} />} label={tenant.email} />
           <Contact icon={<Briefcase size={16} color={colors.mutedForeground} />} label={tenant.profession} />
         </ClayCard>
+
+        <ClayCard style={{ gap: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <FileText size={18} color={colors.primary} />
+            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Government ID</Text>
+          </View>
+          {govtIdLoading ? (
+            <View style={{ alignItems: "center", gap: 8, paddingVertical: 20 }}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>Loading secure ID preview…</Text>
+            </View>
+          ) : govtIdError ? (
+            <>
+              <ClaySurface surface="inset" radius={16} style={{ padding: 14 }}>
+                <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 13, lineHeight: 20, color: colors.destructive }}>
+                  {govtIdError}
+                </Text>
+              </ClaySurface>
+              {govtIdUrl ? (
+                <ClayButton size="lg" onPress={openGovernmentId}>
+                  <Maximize2 size={16} color={colors.foreground} />
+                  <BtnLabel>Retry ID viewer</BtnLabel>
+                </ClayButton>
+              ) : null}
+            </>
+          ) : govtIdUrl ? (
+            <>
+              {isPdfGovernmentId(govtIdPath ?? "") ? (
+                <ClaySurface surface="inset" radius={16} style={{ padding: 20, alignItems: "center", gap: 8 }}>
+                  <FileText size={32} color={colors.primary} />
+                  <Text style={{ fontFamily: "Nunito_700Bold", color: colors.foreground }}>Government ID · PDF</Text>
+                </ClaySurface>
+              ) : (
+                <Pressable onPress={openGovernmentId}>
+                  <Image
+                    source={{ uri: govtIdUrl }}
+                    accessibilityLabel={`Government ID uploaded by ${tenant.full_name}`}
+                    onError={() => setGovtIdError("The ID image could not be displayed. Use “View full-size ID” to retry.")}
+                    resizeMode="contain"
+                    style={{ width: "100%", height: 240, borderRadius: 16, backgroundColor: colors.muted }}
+                  />
+                </Pressable>
+              )}
+              <ClayButton size="lg" onPress={openGovernmentId}>
+                <Maximize2 size={16} color={colors.foreground} />
+                <BtnLabel>{isPdfGovernmentId(govtIdPath ?? "") ? "View ID PDF" : "View full-size ID"}</BtnLabel>
+              </ClayButton>
+            </>
+          ) : (
+            <ClaySurface surface="inset" radius={16} style={{ padding: 20, alignItems: "center", gap: 8 }}>
+              <FileText size={24} color={colors.mutedForeground} />
+              <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>No ID document uploaded</Text>
+            </ClaySurface>
+          )}
+        </ClayCard>
+
         <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Payment history</Text>
         {payments.map((p) => (
           <ClayCard key={p.id}>
@@ -138,6 +225,13 @@ export default function TenantDetail() {
           <BtnLabel color={colors.primaryForeground}>Message {tenant.full_name.split(" ")[0]}</BtnLabel>
         </ClayButton>
       </Screen>
+      <GovernmentIdViewer
+        open={viewerOpen}
+        onClose={() => setViewerOpen(false)}
+        url={govtIdUrl}
+        isPdf={isPdfGovernmentId(govtIdPath ?? "")}
+        title={`${tenant.full_name} · ID`}
+      />
     </ScrollView>
   );
 }

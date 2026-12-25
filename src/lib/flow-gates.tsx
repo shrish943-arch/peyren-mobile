@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { Redirect, usePathname } from "expo-router";
 import type { Building, Flat, Tenant } from "@/data/types";
 import { useAuth } from "@/lib/auth-context";
 import { useAppState } from "@/lib/app-state";
 import * as db from "@/lib/db";
+import { readableError, withTimeout } from "@/lib/async";
 
 const TENANT_BARE = ["/tenant/search", "/tenant/join", "/tenant/awaiting", "/tenant/onboarding"];
 const OWNER_BARE = ["/owner/onboarding", "/owner/plans"];
@@ -17,36 +18,57 @@ export function TenantFlowGate({ children }: { children: React.ReactNode }) {
   const [pending, setPending] = useState(false);
   const [hasFlat, setHasFlat] = useState(false);
   const [hasReading, setHasReading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const previousPath = useRef<string | null>(null);
+  const previousUser = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
+    setLoadError(null);
     if (!user) {
       setReady(true);
       return;
     }
     try {
-      const join = await db.pendingJoinForAuth(user.id);
+      const [join, tenant] = await withTimeout(
+        Promise.all([db.pendingJoinForAuth(user.id), db.getActiveTenantForAuth(user.id)]),
+        12000,
+        "Tenant setup",
+      );
       setPending(Boolean(join));
-      const tenant = await db.getActiveTenantForAuth(user.id);
       const flatId = tenant?.flat_id ?? null;
       setHasFlat(Boolean(flatId));
       if (flatId) {
-        // Match web: any meter row for this flat/user counts as past onboarding start
-        const any = await db.hasAnyReadingForFlat(flatId, user.id);
-        const initial = await db.hasInitialReading(flatId);
+        const [any, initial] = await withTimeout(
+          Promise.all([db.hasAnyReadingForFlat(flatId, user.id), db.hasInitialReading(flatId)]),
+          12000,
+          "Meter history",
+        );
         setHasReading(any || initial);
       } else {
         setHasReading(false);
       }
     } catch (e) {
-      console.warn("[TenantFlowGate]", e);
+      if (__DEV__) console.warn("[TenantFlowGate]", e);
+      setLoadError(readableError(e, "Could not load your tenant details."));
     } finally {
       setReady(true);
     }
   }, [user]);
 
   useEffect(() => {
-    setReady(false);
-    refresh();
+    const previous = previousPath.current;
+    const userId = user?.id ?? null;
+    const needsFreshState =
+      previousUser.current !== userId ||
+      previous === null ||
+      TENANT_BARE.includes(pathname) ||
+      (previous ? TENANT_BARE.includes(previous) : false);
+
+    // Normal tab navigation refreshes in the background without blanking the screen.
+    if (needsFreshState) setReady(false);
+    previousPath.current = pathname;
+    previousUser.current = userId;
+    void refresh();
   }, [refresh, pathname]);
 
   if (loading || !ready) {
@@ -57,8 +79,13 @@ export function TenantFlowGate({ children }: { children: React.ReactNode }) {
     );
   }
 
+  if (loadError) {
+    return <TenantLoadError message={loadError} onRetry={() => { setReady(false); void refresh(); }} />;
+  }
+
   if (!user) return <Redirect href={{ pathname: "/auth", params: { mode: "login" } }} />;
   if (profile && profile.role !== "tenant") return <Redirect href="/owner" />;
+  if (profile && (!profile.phone_verified || !profile.phone)) return <Redirect href="/verify-phone" />;
 
   if (pending) {
     if (pathname !== "/tenant/awaiting") return <Redirect href="/tenant/awaiting" />;
@@ -87,6 +114,8 @@ export function OwnerFlowGate({ children }: { children: React.ReactNode }) {
   const { colors } = useAppState();
   const [ready, setReady] = useState(false);
   const [hasBuildings, setHasBuildings] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryVersion, setRetryVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,10 +125,12 @@ export function OwnerFlowGate({ children }: { children: React.ReactNode }) {
         return;
       }
       try {
-        const buildings = await db.listOwnerBuildings(user.id);
+        setLoadError(null);
+        const buildings = await withTimeout(db.listOwnerBuildings(user.id), 12000, "Owner setup");
         if (!cancelled) setHasBuildings(buildings.length > 0);
       } catch (e) {
-        console.warn("[OwnerFlowGate]", e);
+        if (__DEV__) console.warn("[OwnerFlowGate]", e);
+        if (!cancelled) setLoadError(readableError(e, "Could not load your buildings."));
       } finally {
         if (!cancelled) setReady(true);
       }
@@ -107,7 +138,7 @@ export function OwnerFlowGate({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [user, pathname]);
+  }, [user, pathname, retryVersion]);
 
   if (loading || !ready) {
     return (
@@ -117,8 +148,19 @@ export function OwnerFlowGate({ children }: { children: React.ReactNode }) {
     );
   }
 
+  if (loadError) {
+    return (
+      <TenantLoadError
+        title="Could not open owner page"
+        message={loadError}
+        onRetry={() => { setReady(false); setRetryVersion((version) => version + 1); }}
+      />
+    );
+  }
+
   if (!user) return <Redirect href={{ pathname: "/auth", params: { mode: "login" } }} />;
   if (profile && profile.role !== "owner") return <Redirect href="/tenant" />;
+  if (profile && (!profile.phone_verified || !profile.phone)) return <Redirect href="/verify-phone" />;
 
   if (!hasBuildings && pathname !== "/owner/onboarding" && pathname !== "/owner/plans") {
     return <Redirect href="/owner/onboarding" />;
@@ -148,6 +190,7 @@ export function useTenantSelf() {
   const [flat, setFlat] = useState<Flat | null>(null);
   const [building, setBuilding] = useState<Building | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
 
   const refresh = useCallback(async () => {
@@ -159,11 +202,16 @@ export function useTenantSelf() {
       return;
     }
     setLoading(true);
+    setLoadError(null);
     try {
-      const t = await db.getActiveTenantForAuth(user.id);
+      const t = await withTimeout(db.getActiveTenantForAuth(user.id), 12000, "Flat lookup");
       setTenant(t);
       if (t?.flat_id) {
-        const [f, b] = await Promise.all([db.getFlat(t.flat_id), db.buildingOfFlat(t.flat_id)]);
+        const [f, b] = await withTimeout(
+          Promise.all([db.getFlat(t.flat_id), db.buildingOfFlat(t.flat_id)]),
+          12000,
+          "Building details",
+        );
         setFlat(f);
         setBuilding(b);
       } else {
@@ -171,7 +219,8 @@ export function useTenantSelf() {
         setBuilding(null);
       }
     } catch (e) {
-      console.warn("[useTenantSelf]", e);
+      if (__DEV__) console.warn("[useTenantSelf]", e);
+      setLoadError(readableError(e, "Could not load your flat details."));
     } finally {
       setLoading(false);
     }
@@ -188,6 +237,25 @@ export function useTenantSelf() {
     flat,
     building,
     loading,
+    loadError,
     refresh: () => setVersion((v) => v + 1),
   };
 }
+
+function TenantLoadError({ title = "Could not open tenant page", message, onRetry }: { title?: string; message: string; onRetry: () => void }) {
+  const { colors } = useAppState();
+  return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 28, gap: 14, backgroundColor: colors.background }}>
+      <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 22, textAlign: "center", color: colors.foreground }}>
+        {title}
+      </Text>
+      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, lineHeight: 20, textAlign: "center", color: colors.mutedForeground }}>
+        {message}
+      </Text>
+      <Pressable onPress={onRetry} style={{ backgroundColor: colors.primary, borderRadius: 999, paddingHorizontal: 24, paddingVertical: 13 }}>
+        <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.primaryForeground }}>Try again</Text>
+      </Pressable>
+    </View>
+  );
+}
+

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { Megaphone, Send } from "lucide-react-native";
 import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ClaySurface, ScreenTitle } from "@/components/clay/clay";
 import { ClaySheet } from "@/components/clay/sheet";
@@ -23,10 +23,11 @@ export default function MessagesScreen() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     if (!user) return;
-    setLoading(true);
+    if (!isRefresh) setLoading(true);
     try {
       const blds = await db.listOwnerBuildings(user.id);
       setBuildings(blds);
@@ -39,15 +40,21 @@ export default function MessagesScreen() {
       }
       setMessages(allMsgs.sort((a, b) => a.created_at.localeCompare(b.created_at)));
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
       Alert.alert(
         "Messages",
         e instanceof Error ? e.message : "Chat is unavailable until a messages table exists in production.",
       );
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [user, buildingId]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    load(true);
+  }, [load]);
 
   useEffect(() => {
     load();
@@ -129,7 +136,17 @@ export default function MessagesScreen() {
   }
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.background }}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[colors.primary]}
+          progressBackgroundColor={colors.background}
+        />
+      }
+    >
       <TopBar title="Messages" subtitle="Tenant chats" />
       <Screen>
         <ScreenTitle title="Messages" subtitle="Reply fast, broadcast when it matters" />

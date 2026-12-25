@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { DoorOpen, Search } from "lucide-react-native";
 import { ClayBadge, ClayCard, ClayInput, EmptyState, ScreenTitle } from "@/components/clay/clay";
@@ -21,10 +21,11 @@ export default function PropertiesScreen() {
   const [filter, setFilter] = useState<"all" | "vacant" | "occupied">("all");
   const [rowsAll, setRowsAll] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isRefresh = false) => {
     if (!user) return;
-    setLoading(true);
+    if (!isRefresh) setLoading(true);
     try {
       const buildings = await db.listOwnerBuildings(user.id);
       const tenants = await db.listTenantsForOwner(user.id);
@@ -41,11 +42,17 @@ export default function PropertiesScreen() {
       }
       setRowsAll(rows);
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [user]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    load(true);
+  }, [load]);
 
   useEffect(() => {
     load();
@@ -72,7 +79,17 @@ export default function PropertiesScreen() {
   }
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.background }}>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[colors.primary]}
+          progressBackgroundColor={colors.background}
+        />
+      }
+    >
       <TopBar title="Properties" subtitle="All flats" />
       <Screen>
         <ScreenTitle title="Properties" subtitle="Flat portfolio across every building" />
@@ -111,7 +128,8 @@ export default function PropertiesScreen() {
                       {building.name} · {flat.flat_number}
                     </Text>
                     <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
-                      Floor {floor.floor_number} · {tenant?.full_name ?? "Vacant"} · {inr(flat.rent_amount)}
+                      Floor {floor.floor_number} · {tenant?.full_name ?? "Vacant"}
+                      {flat.status === "occupied" ? ` · ${inr(flat.rent_amount)}` : ""}
                     </Text>
                   </View>
                   <ClayBadge tone={flat.status === "occupied" ? "success" : "warning"}>{flat.status}</ClayBadge>

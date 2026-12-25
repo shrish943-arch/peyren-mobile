@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { Megaphone, SendHorizonal } from "lucide-react-native";
 import { ClayCard, ClaySurface } from "@/components/clay/clay";
 import { TopBar } from "@/components/clay/shell";
@@ -20,6 +20,7 @@ export default function TenantMessages() {
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     if (!building || !user) {
@@ -39,11 +40,17 @@ export default function TenantMessages() {
       const unread = filtered.filter((m) => !m.is_read && m.recipient_id === user.id).map((m) => m.id);
       if (unread.length) await db.markMessagesRead(unread);
     } catch (e) {
-      console.warn(e);
+      if (__DEV__) console.warn(e);
     } finally {
       setLoading(false);
     }
   }, [building, user]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  }, [load]);
 
   useEffect(() => {
     load();
@@ -80,7 +87,17 @@ export default function TenantMessages() {
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <TopBar title="Owner" subtitle={building ? building.name : "Messages"} />
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 160, gap: 12 }}>
+      <ScrollView
+        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 160, gap: 12 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[colors.primary]}
+            progressBackgroundColor={colors.background}
+          />
+        }
+      >
         {thread.length === 0 ? (
           <ClayCard>
             <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>Chat unavailable</Text>

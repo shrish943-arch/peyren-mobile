@@ -1,9 +1,7 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { UserRole } from "@/data/types";
 import * as db from "@/lib/db";
 import { supabase } from "@/lib/supabase";
-
-const PHONE_SOFT_SKIP_KEY = "peyren_phone_soft_skip";
+import { withTimeout } from "@/lib/async";
 
 export type AppHref =
   | "/owner"
@@ -12,31 +10,24 @@ export type AppHref =
   | "/tenant"
   | "/tenant/search"
   | "/tenant/awaiting"
-  | "/verify";
-
-export async function markPhoneSoftSkipped() {
-  await AsyncStorage.setItem(PHONE_SOFT_SKIP_KEY, "1");
-}
-
-export async function hasPhoneSoftSkip() {
-  return (await AsyncStorage.getItem(PHONE_SOFT_SKIP_KEY)) === "1";
-}
+  | "/verify-phone";
 
 async function profilePhoneVerified(userId: string) {
-  const { data: profile } = await supabase
-    .from("user_profiles")
-    .select("phone, phone_verified")
-    .eq("id", userId)
-    .maybeSingle();
+  const { data: profile, error } = await withTimeout(
+    supabase.from("user_profiles").select("phone, phone_verified").eq("id", userId).maybeSingle(),
+    10000,
+    "Phone verification check",
+  );
+  if (error) throw error;
   return Boolean(
     (profile as { phone_verified?: boolean } | null)?.phone_verified &&
       (profile as { phone?: string | null } | null)?.phone,
   );
 }
 
-/** After soft phone skip — owners without access-granting sub go to plans (web → /pricing). */
+/** After verified phone — owners without access-granting sub go to plans (web → /pricing). */
 export async function resolveAfterPhoneVerifyHref(role: UserRole, userId: string): Promise<AppHref> {
-  await markPhoneSoftSkipped();
+  if (!(await profilePhoneVerified(userId))) return "/verify-phone";
   if (role === "owner") {
     const sub = await db.currentSubscription(userId).catch(() => null);
     const status = String(sub?.status ?? "").toLowerCase();
@@ -46,34 +37,29 @@ export async function resolveAfterPhoneVerifyHref(role: UserRole, userId: string
     if (buildings.length === 0) return "/owner/onboarding";
     return "/owner";
   }
-  return resolvePostAuthHref("tenant", userId, { skipPhoneCheck: true });
+  return resolvePostAuthHref("tenant", userId);
 }
 
 /**
  * Mirrors web `redirectByRole` for mobile.
- * Unverified phone → `/verify` once (MSG91 stays on web); soft-skip is remembered.
+ * Unverified phone → `/verify-phone`. Verification is confirmed only from Supabase;
+ * there is no local skip or bypass.
  */
-export async function resolvePostAuthHref(
-  role: UserRole,
-  userId: string,
-  opts?: { skipPhoneCheck?: boolean },
-): Promise<AppHref> {
-  if (!opts?.skipPhoneCheck) {
-    const phoneVerified = await profilePhoneVerified(userId);
-    const softSkipped = await hasPhoneSoftSkip();
-    if (!phoneVerified && !softSkipped) return "/verify";
-  }
+export async function resolvePostAuthHref(role: UserRole, userId: string): Promise<AppHref> {
+  if (!(await profilePhoneVerified(userId))) return "/verify-phone";
 
   if (role === "owner") {
-    const buildings = await db.listOwnerBuildings(userId).catch(() => []);
+    const buildings = await withTimeout(db.listOwnerBuildings(userId), 10000, "Building lookup");
     if (buildings.length === 0) return "/owner/onboarding";
     return "/owner";
   }
 
-  const tenant = await db.getActiveTenantForAuth(userId);
+  const [tenant, pending] = await withTimeout(
+    Promise.all([db.getActiveTenantForAuth(userId), db.pendingJoinForAuth(userId)]),
+    10000,
+    "Tenant lookup",
+  );
   if (tenant?.flat_id) return "/tenant";
-
-  const pending = await db.pendingJoinForAuth(userId);
   if (pending) return "/tenant/awaiting";
   return "/tenant/search";
 }
