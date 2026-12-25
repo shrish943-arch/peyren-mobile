@@ -1,6 +1,9 @@
 import type {
   Bill,
   Building,
+  Conversation,
+  ConversationMessage,
+  ConversationWithLastMessage,
   ElectricityMeter,
   Flat,
   Floor,
@@ -395,11 +398,13 @@ export async function ownerApproveJoinRequest(input: {
   joinRequestId: string;
   flatId: string;
   moveInDate: string;
+  rentAmount: number;
 }) {
   const { data, error } = await supabase.rpc("owner_approve_join_request", {
     p_join_request_id: input.joinRequestId,
     p_flat_id: input.flatId,
     p_move_in_date: input.moveInDate,
+    p_rent_amount: input.rentAmount,
   });
   if (error) throw error;
   return data as OwnerApproveJoinRequestResult;
@@ -408,10 +413,12 @@ export async function ownerApproveJoinRequest(input: {
 export async function ownerMoveOutTenancy(input: {
   tenancyId: string;
   moveOutDate: string;
+  joinRequestId: string;
 }) {
   const { data, error } = await supabase.rpc("owner_move_out_tenancy", {
     p_tenancy_id: input.tenancyId,
     p_move_out_date: input.moveOutDate,
+    p_join_request_id: input.joinRequestId,
   });
   if (error) throw error;
   return data as OwnerMoveOutTenancyResult;
@@ -923,12 +930,219 @@ export async function ownerDashboardSnapshot(ownerId: string) {
   };
 }
 
-// ── Messages ───────────────────────────────────────────────
-// Production schema (cross-checked OpenAPI) has NO `messages` table yet.
-// Web types reference it; until you add the table, these are safe no-ops.
+// ── Conversations & Messages ───────────────────────────────
 
-export const MESSAGES_TABLE_AVAILABLE = false;
+export const MESSAGES_TABLE_AVAILABLE = true;
 
+const MAX_MESSAGE_LENGTH = 2000;
+
+/** Get (or create) the conversation for a tenancy. Server-authoritative: uses the tenancy's recorded owner/tenant. */
+export async function getOrCreateConversationForTenancy(tenancyId: string): Promise<Conversation | null> {
+  // First try to find an existing conversation for this tenancy.
+  const { data: existing } = await supabase
+    .from("conversations")
+    .select("*")
+    .eq("tenancy_id", tenancyId)
+    .maybeSingle();
+  if (existing) return existing as Conversation;
+
+  // Load the tenancy to derive owner/tenant/building server-side.
+  const { data: tenancy, error: tErr } = await supabase
+    .from("tenancies")
+    .select("id, tenant_id, flat_id, building_id")
+    .eq("id", tenancyId)
+    .maybeSingle();
+  if (tErr || !tenancy) return null;
+
+  // Resolve owner_id and tenant_id as auth user ids.
+  // Tenant record links to auth via auth_user_id; owner is the building's owner_id.
+  const { data: tenantRow } = await supabase
+    .from("tenants")
+    .select("auth_user_id")
+    .eq("id", (tenancy as Tenancy).tenant_id)
+    .maybeSingle();
+  const { data: buildingRow } = await supabase
+    .from("buildings")
+    .select("owner_id")
+    .eq("id", (tenancy as Tenancy).building_id)
+    .maybeSingle();
+
+  const tenantAuthId = (tenantRow as { auth_user_id?: string } | null)?.auth_user_id;
+  const ownerId = (buildingRow as { owner_id?: string } | null)?.owner_id;
+
+  if (!tenantAuthId || !ownerId) return null;
+
+  const { data, error } = await supabase
+    .from("conversations")
+    .insert({
+      tenancy_id: tenancyId,
+      building_id: (tenancy as Tenancy).building_id,
+      owner_id: ownerId,
+      tenant_id: tenantAuthId,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as Conversation;
+}
+
+/** List conversations for the signed-in user (owner or tenant), with last message and unread count. */
+export async function listConversationsForUser(userId: string, role: "owner" | "tenant"): Promise<ConversationWithLastMessage[]> {
+  let query = supabase.from("conversations").select("*").order("updated_at", { ascending: false });
+
+  if (role === "tenant") {
+    query = query.eq("tenant_id", userId);
+  } else {
+    // Owner: conversations for buildings they own
+    query = query.select(`, buildings!inner(name, owner_id)`).eq("buildings.owner_id", userId) as any;
+  }
+
+  const { data: conversations, error } = await query;
+  if (error) throw error;
+  if (!conversations?.length) return [];
+
+  const convs = conversations as unknown as Conversation[];
+  const convIds = convs.map((c) => c.id);
+
+  // Fetch last message per conversation
+  const { data: messages } = await supabase
+    .from("messages")
+    .select("id, conversation_id, sender_id, content, created_at, read_at")
+    .in("conversation_id", convIds)
+    .order("created_at", { ascending: false });
+
+  const allMsgs = (messages ?? []) as ConversationMessage[];
+  const lastByConv = new Map<string, ConversationMessage>();
+  for (const m of allMsgs) {
+    if (!lastByConv.has(m.conversation_id)) lastByConv.set(m.conversation_id, m);
+  }
+
+  // Unread counts: incoming messages with read_at null
+  const { data: unreadRows } = await supabase
+    .from("messages")
+    .select("conversation_id, sender_id, read_at")
+    .in("conversation_id", convIds)
+    .is("read_at", null);
+
+  const unreadByConv = new Map<string, number>();
+  for (const u of (unreadRows ?? [])) {
+    if (u.sender_id === userId) continue; // only count incoming as unread
+    unreadByConv.set(u.conversation_id, (unreadByConv.get(u.conversation_id) ?? 0) + 1);
+  }
+
+  // Resolve participant names, building names, flat numbers
+  const tenantIds = [...new Set(convs.map((c) => c.tenant_id))];
+  const buildingIds = [...new Set(convs.map((c) => c.building_id))];
+
+  const { data: tenantRows } = await supabase.from("tenants").select("id, auth_user_id, full_name").in("auth_user_id", tenantIds);
+  const tenantByAuthId = new Map<string, string>();
+  for (const t of (tenantRows ?? [])) {
+    tenantByAuthId.set((t as { auth_user_id: string; full_name: string }).auth_user_id, (t as { full_name: string }).full_name);
+  }
+
+  const { data: buildingRows } = await supabase.from("buildings").select("id, name").in("id", buildingIds);
+  const buildingById = new Map<string, string>();
+  for (const b of (buildingRows ?? [])) {
+    buildingById.set((b as { id: string; name: string }).id, (b as { name: string }).name);
+  }
+
+  // Flat numbers via tenancies -> flats
+  const tenancyIds = [...new Set(convs.map((c) => c.tenancy_id))];
+  const { data: tenancyRows } = await supabase.from("tenancies").select("id, flat_id").in("id", tenancyIds);
+  const tenancyFlatById = new Map<string, string | null>();
+  for (const t of (tenancyRows ?? [])) {
+    tenancyFlatById.set((t as { id: string; flat_id: string }).id, (t as { flat_id: string }).flat_id);
+  }
+  const flatIds = [...new Set([...tenancyFlatById.values()].filter(Boolean) as string[])];
+  const { data: flatRows } = await supabase.from("flats").select("id, flat_number").in("id", flatIds);
+  const flatNumberById = new Map<string, string>();
+  for (const f of (flatRows ?? [])) {
+    flatNumberById.set((f as { id: string; flat_number: string }).id, (f as { flat_number: string }).flat_number);
+  }
+
+  return convs.map((c) => {
+    const last = lastByConv.get(c.id);
+    const otherParticipantId = role === "tenant" ? c.owner_id : c.tenant_id;
+    const otherParticipantName = role === "tenant" ? "Owner" : tenantByAuthId.get(c.tenant_id) ?? "Tenant";
+    return {
+      ...c,
+      other_participant_name: otherParticipantName,
+      building_name: buildingById.get(c.building_id) ?? "",
+      flat_number: tenancyFlatById.get(c.tenancy_id) ? flatNumberById.get(tenancyFlatById.get(c.tenancy_id)!) ?? null : null,
+      last_message: last ?? null,
+      last_message_at: last?.created_at ?? null,
+      unread_count: unreadByConv.get(c.id) ?? 0,
+    };
+  });
+}
+
+/** Fetch paginated message history for a conversation. */
+export async function listMessagesForConversation(
+  conversationId: string,
+  { pageSize = 50, before }: { pageSize?: number; before?: string },
+): Promise<ConversationMessage[]> {
+  let query = supabase
+    .from("messages")
+    .select("id, conversation_id, sender_id, content, created_at, read_at")
+    .eq("conversation_id", conversationId)
+    .order("created_at", { ascending: true });
+
+  if (before) {
+    query = query.lt("created_at", before);
+  }
+
+  query = query.limit(pageSize);
+
+  const { data, error } = await query;
+  if (error) throw error;
+  return (data ?? []) as ConversationMessage[];
+}
+
+/** Send a text message in a conversation. Validates content server-side via RLS. */
+export async function sendConversationMessage(input: {
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  content: string;
+}): Promise<ConversationMessage> {
+  const contentTrimmed = input.content.trim();
+  if (!contentTrimmed) throw new Error("Message cannot be empty");
+  if (contentTrimmed.length > MAX_MESSAGE_LENGTH) throw new Error("Message too long");
+
+  const { data, error } = await supabase
+    .from("messages")
+    .insert({
+      conversation_id: input.conversationId,
+      sender_id: input.senderId,
+      content: contentTrimmed,
+    })
+    .select("id, conversation_id, sender_id, content, created_at, read_at")
+    .single();
+  if (error) throw error;
+  return {
+    id: data.id,
+    conversation_id: data.conversation_id,
+    sender_id: data.sender_id,
+    sender_name: input.senderName,
+    content: data.content,
+    created_at: data.created_at,
+    read_at: data.read_at,
+    is_read: !!data.read_at,
+  } as ConversationMessage;
+}
+
+/** Mark incoming messages in a conversation as read (only messages not sent by the user). */
+export async function markConversationMessagesRead(conversationId: string, userId: string): Promise<void> {
+  const { error } = await supabase
+    .from("messages")
+    .update({ read_at: new Date().toISOString() })
+    .eq("conversation_id", conversationId)
+    .is("read_at", null)
+    .neq("sender_id", userId);
+  if (error) throw error;
+}
+
+/** Legacy broadcast helpers retained for compatibility with existing screens. */
 export async function messagesForBuilding(_buildingId: string): Promise<Message[]> {
   return [];
 }

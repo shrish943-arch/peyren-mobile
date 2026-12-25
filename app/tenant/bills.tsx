@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
-import { Download, Receipt, AlertCircle, Zap } from "lucide-react-native";
-import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClaySurface, IconWell, ScreenTitle } from "@/components/clay/clay";
+import { Download, Receipt, AlertCircle, Zap, Edit3 } from "lucide-react-native";
+import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ClaySurface, IconWell, ScreenTitle } from "@/components/clay/clay";
 import { ClaySheet, SheetRow } from "@/components/clay/sheet";
 import { Screen, TopBar } from "@/components/clay/shell";
 import type { Bill } from "@/data/types";
@@ -9,6 +9,9 @@ import { useAppState } from "@/lib/app-state";
 import * as db from "@/lib/db";
 import { useTenantSelf } from "@/lib/flow-gates";
 import { inr, monthLabel } from "@/lib/format";
+import { MeterPhotoPicker } from "@/components/tenant/MeterPhotoPicker";
+import type { MeterPhoto } from "@/lib/meter-photo";
+import { discardMeterPhoto, uploadMeterPhoto } from "@/lib/meter-photo";
 
 export default function BillsScreen() {
   const { colors } = useAppState();
@@ -17,6 +20,10 @@ export default function BillsScreen() {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Bill | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  // Reading correction state
+  const [correctionPhoto, setCorrectionPhoto] = useState<MeterPhoto | null>(null);
+  const [correctionValue, setCorrectionValue] = useState("");
+  const [submittingCorrection, setSubmittingCorrection] = useState(false);
 
   const load = useCallback(async (isRefresh = false) => {
     if (!tenant) {
@@ -47,6 +54,48 @@ export default function BillsScreen() {
 
   const outstanding = mine.filter((b) => b.status === "pending").reduce((a, b) => a + b.total_amount, 0);
   const liveSelected = selected ? mine.find((b) => b.id === selected.id) ?? selected : null;
+
+  const submitCorrectedReading = async () => {
+    if (!tenant) return;
+    const val = Number(correctionValue);
+    if (!Number.isFinite(val) || val < 0) {
+      Alert.alert("Invalid reading", "Please enter a valid meter reading");
+      return;
+    }
+    if (!correctionPhoto) {
+      Alert.alert("Photo required", "Please take or choose a meter photo before submitting");
+      return;
+    }
+    const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+    if (!tenancy) {
+      Alert.alert("No active tenancy", "Could not find an active tenancy for this tenant.");
+      return;
+    }
+    setSubmittingCorrection(true);
+    try {
+      const photoPath = await uploadMeterPhoto(correctionPhoto, liveSelected!.flat_id, "monthly");
+      try {
+        const corrections = await db.getReadingCorrections(liveSelected!.id);
+        const pendingCorrection = corrections.find((c) => c.status === "pending");
+        if (!pendingCorrection) {
+          await discardMeterPhoto(photoPath);
+          Alert.alert("No correction", "No pending correction request found for this bill.");
+          return;
+        }
+        const result = await db.submitCorrectedReading(pendingCorrection.id, val, photoPath);
+        setCorrectionValue("");
+        setCorrectionPhoto(null);
+        await load();
+      } catch (error) {
+        await discardMeterPhoto(photoPath);
+        throw error;
+      }
+    } catch (e) {
+      Alert.alert("Submit failed", e instanceof Error ? e.message : "Correction submission failed — nothing was saved");
+    } finally {
+      setSubmittingCorrection(false);
+    }
+  };
 
   if (tenantLoading || loading) {
     return (
@@ -183,6 +232,70 @@ export default function BillsScreen() {
                 <BtnLabel color={colors.primaryForeground}>Pay {inr(liveSelected.total_amount)}</BtnLabel>
               </ClayButton>
             ) : null}
+
+            {/* Reading correction section */}
+            {liveSelected.status === "pending" && (
+              <ClayCard inset style={{ marginTop: 12 }}>
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground, marginBottom: 6 }}>
+                  Reading Correction
+                </Text>
+                <ClayButton
+                  size="lg"
+                  onPress={async () => {
+                    try {
+                      const corrections = await db.getReadingCorrections(liveSelected!.id);
+                      const pendingCorrection = corrections.find((c) => c.status === "pending");
+                      if (pendingCorrection) {
+                        let msg = `Reason: ${pendingCorrection.reason}\n`;
+                        msg += `Status: ${pendingCorrection.status}\n`;
+                        msg += `Requested: ${new Date(pendingCorrection.requested_at).toLocaleDateString()}\n`;
+                        if (pendingCorrection.submitted_at) {
+                          msg += `Submitted: ${new Date(pendingCorrection.submitted_at).toLocaleDateString()}\n`;
+                        }
+                        Alert.alert("Correction Request", msg);
+                      } else {
+                        Alert.alert("No correction", "No correction request found for this bill.");
+                      }
+                    } catch (e) {
+                      Alert.alert("Error", e instanceof Error ? e.message : "Could not load correction details");
+                    }
+                  }}
+                >
+                  <Edit3 size={16} color={colors.foreground} />
+                  <BtnLabel>View correction request</BtnLabel>
+                </ClayButton>
+                {liveSelected.is_locked && !liveSelected.is_immutable ? (
+                  <>
+                    <MeterPhotoPicker
+                      photo={correctionPhoto}
+                      onChange={setCorrectionPhoto}
+                      disabled={submittingCorrection}
+                      required
+                    />
+                    <ClayCard>
+                      <ClayInput
+                        label="Corrected meter reading (kWh)"
+                        keyboardType="decimal-pad"
+                        placeholder="Enter corrected reading"
+                        value={correctionValue}
+                        onChangeText={(v) => setCorrectionValue(v.replace(/[^0-9.]/g, ""))}
+                      />
+                    </ClayCard>
+                    <ClayButton
+                      variant="primary"
+                      size="lg"
+                      disabled={submittingCorrection || !correctionPhoto || !correctionValue}
+                      onPress={submitCorrectedReading}
+                    >
+                      <Zap size={18} color={colors.primaryForeground} />
+                      <BtnLabel color={colors.primaryForeground}>
+                        {submittingCorrection ? "Submitting…" : "Submit Corrected Reading"}
+                      </BtnLabel>
+                    </ClayButton>
+                  </>
+                ) : null}
+              </ClayCard>
+            )}
             <ClayButton size="lg">
               <Download size={16} color={colors.foreground} />
               <BtnLabel>Download receipt</BtnLabel>

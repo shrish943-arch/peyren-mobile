@@ -156,11 +156,11 @@ export default function BuildingDetail() {
         </ClayCard>
 
         {/* Tabs */}
-        <View style={{ flexDirection: "row", marginHorizontal: 20, marginTop: 16, marginBottom: 12, gap: 4 }}>
+        <View style={{ flexDirection: "row", marginHorizontal: 20, marginTop: 16, marginBottom: 12, gap: 39 }}>
           <Pressable
             onPress={() => setTab("present")}
             style={[
-              { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 12 },
+              { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 19 },
               tab === "present"
                 ? { backgroundColor: colors.primary, shadowColor: colors.primary, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 6, elevation: 4 }
                 : { backgroundColor: colors.secondary },
@@ -173,7 +173,7 @@ export default function BuildingDetail() {
           <Pressable
             onPress={() => setTab("movedOut")}
             style={[
-              { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 12 },
+              { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 19 },
               tab === "movedOut"
                 ? { backgroundColor: colors.primary, shadowColor: colors.primary, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 6, elevation: 4 }
                 : { backgroundColor: colors.secondary },

@@ -23,7 +23,6 @@ import * as db from "@/lib/db";
 import { createGovernmentIdSignedUrl, isPdfGovernmentId } from "@/lib/government-id";
 import { inr } from "@/lib/format";
 import { initials } from "@/lib/theme";
-import { supabase } from "@/lib/supabase";
 
 export default function RequestsScreen() {
   const { colors } = useAppState();
@@ -264,11 +263,11 @@ export default function RequestsScreen() {
                             return;
                           }
                           const today = new Date().toISOString().slice(0, 10);
-                          const result = await supabase.rpc("owner_move_out_tenancy", {
-                            p_tenancy_id: tenancy.id,
-                            p_move_out_date: today,
+                          const result = await db.ownerMoveOutTenancy({
+                            tenancyId: tenancy.id,
+                            moveOutDate: today,
+                            joinRequestId: r.id,
                           });
-                          if (result.error) throw result.error;
                           await load();
                         } catch (e) {
                           Alert.alert("Approve failed", e instanceof Error ? e.message : "Try again");
@@ -441,13 +440,12 @@ export default function RequestsScreen() {
                 setApproving(true);
                 try {
                   const rent = Number(assignRent);
-                  const result = await supabase.rpc("owner_approve_join_request", {
-                    p_join_request_id: selected.id,
-                    p_flat_id: assignFlatId,
-                    p_move_in_date: moveInDate,
+                  await db.ownerApproveJoinRequest({
+                    joinRequestId: selected.id,
+                    flatId: assignFlatId,
+                    moveInDate: moveInDate,
+                    rentAmount: rent,
                   });
-                  if (result.error) throw result.error;
-                  // result.data contains tenant_id and tenancy_id
                   setSelected(null);
                   setMoveInDate("");
                   await load();

@@ -187,6 +187,36 @@ export interface Message {
   created_at: string;
 }
 
+export interface Conversation {
+  id: string;
+  tenancy_id: string;
+  building_id: string;
+  owner_id: string;
+  tenant_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationMessage {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  sender_name: string;
+  content: string;
+  created_at: string;
+  read_at: string | null;
+  is_read: boolean;
+}
+
+export interface ConversationWithLastMessage extends Conversation {
+  other_participant_name: string;
+  building_name: string;
+  flat_number: string | null;
+  last_message: ConversationMessage | null;
+  last_message_at: string | null;
+  unread_count: number;
+}
+
 export interface PlanLimits {
   buildings: number;
   flats: number;
@@ -340,6 +370,25 @@ export type Database = {
         Row: Message;
         Insert: Omit<Message, "id" | "created_at"> & { id?: string; created_at?: string };
         Update: Partial<Omit<Message, "id" | "created_at">>;
+        Relationships: Rel[];
+      };
+      conversations: {
+        Row: Conversation;
+        Insert: Omit<Conversation, "id" | "created_at" | "updated_at"> & {
+          id?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<Omit<Conversation, "id" | "created_at">>;
+        Relationships: Rel[];
+      };
+      conversation_messages: {
+        Row: ConversationMessage;
+        Insert: Omit<ConversationMessage, "id" | "created_at"> & {
+          id?: string;
+          created_at?: string;
+        };
+        Update: Partial<Omit<ConversationMessage, "id" | "created_at">>;
         Relationships: Rel[];
       };
       plans: {
