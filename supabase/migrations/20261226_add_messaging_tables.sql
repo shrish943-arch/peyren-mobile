@@ -172,25 +172,24 @@ BEGIN
         RAISE EXCEPTION 'Unauthorized: caller is not a participant in this tenancy';
     END IF;
 
-    -- Try to find an existing conversation for this tenancy
-    SELECT id INTO v_existing_id
-    FROM public.conversations
-    WHERE tenancy_id = p_tenancy_id
-    LIMIT 1;
-
-    IF v_existing_id IS NOT NULL THEN
+    -- Concurrency-safe: try to insert, and if another request created it first,
+-- return the existing conversation instead of throwing a unique-constraint error.
+    BEGIN
         RETURN QUERY
-        SELECT id, tenancy_id, building_id, owner_id, tenant_id, created_at, updated_at
-        FROM public.conversations
-        WHERE id = v_existing_id;
-        RETURN;
-    END IF;
+        INSERT INTO public.conversations (tenancy_id, building_id, owner_id, tenant_id)
+        VALUES (p_tenancy_id, v_building_id, v_owner_id, v_tenant_auth_id)
+        ON CONFLICT (tenancy_id) DO NOTHING
+        RETURNING id, tenancy_id, building_id, owner_id, tenant_id, created_at, updated_at;
 
-    -- Create a new conversation (unique index on tenancy_id prevents duplicates under concurrency)
-    RETURN QUERY
-    INSERT INTO public.conversations (tenancy_id, building_id, owner_id, tenant_id)
-    VALUES (p_tenancy_id, v_building_id, v_owner_id, v_tenant_auth_id)
-    RETURNING id, tenancy_id, building_id, owner_id, tenant_id, created_at, updated_at;
+        IF NOT FOUND THEN
+            -- Another request created the conversation first; return it.
+            RETURN QUERY
+            SELECT id, tenancy_id, building_id, owner_id, tenant_id, created_at, updated_at
+            FROM public.conversations
+            WHERE tenancy_id = p_tenancy_id
+            LIMIT 1;
+        END IF;
+    END;
 END;
 $$;
 
@@ -213,6 +212,11 @@ DECLARE
     v_is_tenant boolean;
     v_is_owner boolean;
 BEGIN
+    -- Explicitly reject unauthenticated callers
+    IF auth.uid() IS NULL THEN
+        RAISE EXCEPTION 'Unauthenticated';
+    END IF;
+
     v_caller_uid := auth.uid();
 
     -- Determine if caller is the tenant or owner of this conversation

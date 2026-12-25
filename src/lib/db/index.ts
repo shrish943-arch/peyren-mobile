@@ -4,6 +4,7 @@ import type {
   Conversation,
   ConversationMessage,
   ConversationWithLastMessage,
+  DbMessage,
   ElectricityMeter,
   Flat,
   Floor,
@@ -954,7 +955,9 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
     query = query.eq("tenant_id", userId);
   } else {
     // Owner: conversations for buildings they own
-    query = query.select(`, buildings!inner(name, owner_id)`).eq("buildings.owner_id", userId) as any;
+    query = query
+      .select(`, buildings(name, owner_id)`)
+      .eq("buildings.owner_id", userId) as any;
   }
 
   const { data: conversations, error } = await query;
@@ -971,8 +974,8 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
     .in("conversation_id", convIds)
     .order("created_at", { ascending: false });
 
-  const allMsgs = (messages ?? []) as ConversationMessage[];
-  const lastByConv = new Map<string, ConversationMessage>();
+  const allMsgs = (messages ?? []) as DbMessage[];
+  const lastByConv = new Map<string, DbMessage>();
   for (const m of allMsgs) {
     if (!lastByConv.has(m.conversation_id)) lastByConv.set(m.conversation_id, m);
   }
@@ -1035,23 +1038,30 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
       role === "tenant"
         ? ownerNameById.get(c.owner_id) ?? "Property owner"
         : tenantByAuthId.get(c.tenant_id) ?? "Tenant";
+    const lastMessage = last
+      ? {
+          ...last,
+          sender_name: last.sender_id === c.owner_id ? (ownerNameById.get(c.owner_id) ?? "") : (tenantByAuthId.get(c.tenant_id) ?? ""),
+          is_read: !!last.read_at,
+        }
+      : null;
     return {
       ...c,
       other_participant_name: otherParticipantName,
       building_name: buildingById.get(c.building_id) ?? "",
       flat_number: tenancyFlatById.get(c.tenancy_id) ? flatNumberById.get(tenancyFlatById.get(c.tenancy_id)!) ?? null : null,
-      last_message: last ?? null,
+      last_message: lastMessage,
       last_message_at: last?.created_at ?? null,
       unread_count: unreadByConv.get(c.id) ?? 0,
     };
   });
 }
 
-/** Fetch paginated message history for a conversation. */
+/** Fetch paginated message history for a conversation. Returns DB-only message rows. */
 export async function listMessagesForConversation(
   conversationId: string,
   { pageSize = 50, before }: { pageSize?: number; before?: string },
-): Promise<ConversationMessage[]> {
+): Promise<DbMessage[]> {
   let query = supabase
     .from("messages")
     .select("id, conversation_id, sender_id, content, created_at, read_at")
@@ -1066,7 +1076,7 @@ export async function listMessagesForConversation(
 
   const { data, error } = await query;
   if (error) throw error;
-  return (data ?? []) as ConversationMessage[];
+  return (data ?? []) as DbMessage[];
 }
 
 /** Send a text message in a conversation. Validates content server-side via RLS. */

@@ -379,6 +379,7 @@ DECLARE
     v_total NUMERIC;
     v_corrected_reading_id UUID;
     v_month TEXT;
+    v_photo_exists boolean;
 BEGIN
     -- Require authenticated caller
     IF auth.uid() IS NULL THEN
@@ -409,9 +410,9 @@ BEGIN
         RETURN jsonb_build_object('success', FALSE, 'error', 'Bill not found');
     END IF;
 
-    -- Reject paid or immutable bills
-    IF v_bill.is_immutable THEN
-        RETURN jsonb_build_object('success', FALSE, 'error', 'Bill is immutable or paid and cannot be modified');
+    -- Reject paid, locked, or immutable bills
+    IF v_bill.status = 'paid' OR v_bill.is_locked OR v_bill.is_immutable THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Bill is paid, locked, or immutable and cannot be modified');
     END IF;
 
     -- Load the tenancy associated with this bill (via tenant_id)
@@ -479,6 +480,17 @@ BEGIN
         RETURN jsonb_build_object('success', FALSE, 'error', 'Photo path does not belong to the correct flat folder');
     END IF;
 
+    -- Verify the uploaded photo object actually exists in the meter-readings bucket
+    SELECT EXISTS (
+        SELECT 1 FROM storage.objects
+        WHERE bucket_id = 'meter-readings'
+          AND name = p_photo_url
+    ) INTO v_photo_exists;
+
+    IF NOT v_photo_exists THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Meter photo object not found in storage');
+    END IF;
+
     -- Load the flat and building for rate calculation
     SELECT * INTO v_flat
     FROM public.flats
@@ -507,7 +519,7 @@ BEGIN
             (reading_month IS NOT NULL AND reading_month < v_original_reading.reading_month)
          OR (reading_month IS NULL AND submitted_at < v_original_reading.submitted_at)
       )
-    ORDER BY COALESCE(reading_month, '0000-01-01')::DATE DESC, submitted_at DESC
+    ORDER BY reading_month DESC NULLS LAST, submitted_at DESC
     LIMIT 1;
 
     v_prev_val := COALESCE(v_prev_reading.reading_value, 0);

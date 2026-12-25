@@ -197,14 +197,19 @@ export interface Conversation {
   updated_at: string;
 }
 
-export interface ConversationMessage {
+/** Database row shape for the messages table (no UI-only fields). */
+export interface DbMessage {
   id: string;
   conversation_id: string;
   sender_id: string;
-  sender_name: string;
   content: string;
   created_at: string;
   read_at: string | null;
+}
+
+/** UI message shape: DB fields plus client-computed sender_name and is_read. */
+export interface ConversationMessage extends DbMessage {
+  sender_name: string;
   is_read: boolean;
 }
 
@@ -367,12 +372,12 @@ export type Database = {
         Relationships: Rel[];
       };
       messages: {
-        Row: ConversationMessage;
-        Insert: Omit<ConversationMessage, "id" | "created_at"> & {
+        Row: DbMessage;
+        Insert: Omit<DbMessage, "id" | "created_at"> & {
           id?: string;
           created_at?: string;
         };
-        Update: Partial<Omit<ConversationMessage, "id" | "created_at">>;
+        Update: Partial<Omit<DbMessage, "id" | "created_at">>;
         Relationships: Rel[];
       };
       conversations: {

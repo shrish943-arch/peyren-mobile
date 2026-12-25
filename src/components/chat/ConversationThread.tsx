@@ -14,7 +14,7 @@ import { Send } from "lucide-react-native";
 import { ClaySurface } from "@/components/clay/clay";
 import { EmptyState } from "@/components/clay/clay";
 import { TopBar } from "@/components/clay/shell";
-import type { ConversationMessage } from "@/data/types";
+import type { ConversationMessage, DbMessage } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import * as db from "@/lib/db";
@@ -51,14 +51,20 @@ export function ConversationThread({
     setError(null);
     try {
       const rows = await db.listMessagesForConversation(conversationId, { pageSize: 50 });
-      setMessages(rows);
+      const mine = user.id;
+      const mapped: ConversationMessage[] = rows.map((m) => ({
+        ...m,
+        sender_name: m.sender_id === mine ? (profile?.full_name || (user.role === "owner" ? "Owner" : "Tenant")) : "",
+        is_read: !!m.read_at,
+      }));
+      setMessages(mapped);
       atBottomRef.current = true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load messages");
     } finally {
       setLoading(false);
     }
-  }, [conversationId, user]);
+  }, [conversationId, user, profile?.full_name, user?.role]);
 
   useEffect(() => {
     loadMessages();
@@ -69,7 +75,15 @@ export function ConversationThread({
     (msg) => {
       setMessages((prev) => {
         if (prev.some((m) => m.id === msg.id)) return prev;
-        return [...prev, msg];
+        const mine = msg.sender_id === user?.id;
+        return [
+          ...prev,
+          {
+            ...msg,
+            sender_name: mine ? (profile?.full_name || (user?.role === "owner" ? "Owner" : "Tenant")) : "",
+            is_read: !!msg.read_at,
+          },
+        ];
       });
       atBottomRef.current = true;
     },
@@ -102,7 +116,11 @@ export function ConversationThread({
         senderName: profile?.full_name || (user.role === "owner" ? "Owner" : "Tenant"),
         content,
       });
-      setMessages((prev) => [...prev, sent]);
+      setMessages((prev) => {
+        // Avoid duplicates if Realtime already delivered this message.
+        if (prev.some((m) => m.id === sent.id)) return prev;
+        return [...prev, sent];
+      });
       atBottomRef.current = true;
       onMessageSent?.();
     } catch (e) {
