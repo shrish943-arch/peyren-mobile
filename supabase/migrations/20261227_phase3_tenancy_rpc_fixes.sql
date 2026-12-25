@@ -415,35 +415,12 @@ BEGIN
         RETURN jsonb_build_object('success', FALSE, 'error', 'Bill is paid, locked, or immutable and cannot be modified');
     END IF;
 
-    -- Load the tenancy associated with this bill (via tenant_id)
-    SELECT * INTO v_tenancy
-    FROM public.tenancies
-    WHERE id = (
-        SELECT t.id
-        FROM public.tenancies t
-        WHERE t.tenant_id = v_bill.tenant_id
-          AND t.flat_id = v_bill.flat_id
-          AND t.status = 'active'
-          AND t.move_out_date IS NULL
-        LIMIT 1
-    )
-    FOR UPDATE;
-
-    IF NOT FOUND THEN
-        RETURN jsonb_build_object('success', FALSE, 'error', 'No active tenancy found for this bill');
+    -- Verify the correction request references that exact original reading and bill
+    IF v_correction.original_reading_id IS NULL THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Correction request does not reference an original reading');
     END IF;
 
-    -- Verify the authenticated user is the active tenant of that exact tenancy
-    IF v_tenancy.tenant_id IS DISTINCT FROM (
-        SELECT tnt.id
-        FROM public.tenants tnt
-        WHERE tnt.auth_user_id = auth.uid()
-        LIMIT 1
-    ) THEN
-        RETURN jsonb_build_object('success', FALSE, 'error', 'Not the tenant of this tenancy');
-    END IF;
-
-    -- Verify the correction request and original reading belong to the same bill and tenancy
+    -- Load the original reading referenced by the correction request
     SELECT * INTO v_original_reading
     FROM public.electricity_meters
     WHERE id = v_correction.original_reading_id
@@ -453,12 +430,42 @@ BEGIN
         RETURN jsonb_build_object('success', FALSE, 'error', 'Original reading not found');
     END IF;
 
+    -- Resolve the tenancy from the original reading's tenancy_id (not an arbitrary active tenancy)
+    SELECT * INTO v_tenancy
+    FROM public.tenancies
+    WHERE id = v_original_reading.tenancy_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Tenancy not found for the original reading');
+    END IF;
+
+    -- Verify the original reading belongs to the exact bill flat
     IF v_original_reading.flat_id IS DISTINCT FROM v_bill.flat_id THEN
         RETURN jsonb_build_object('success', FALSE, 'error', 'Original reading does not belong to this bill flat');
     END IF;
 
-    IF v_original_reading.tenancy_id IS DISTINCT FROM v_tenancy.id THEN
-        RETURN jsonb_build_object('success', FALSE, 'error', 'Original reading does not belong to this tenancy');
+    -- Verify the original reading's tenancy belongs to the bill's tenant and flat
+    IF v_tenancy.tenant_id IS DISTINCT FROM (
+        SELECT tnt.id
+        FROM public.tenants tnt
+        WHERE tnt.auth_user_id = auth.uid()
+        LIMIT 1
+    ) THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Not the tenant of this tenancy');
+    END IF;
+
+    IF v_tenancy.flat_id IS DISTINCT FROM v_bill.flat_id THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Tenancy does not belong to this bill flat');
+    END IF;
+
+    -- Verify the correction request references that exact original reading and bill
+    IF v_correction.original_reading_id IS DISTINCT FROM v_original_reading.id THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Correction request does not reference this original reading');
+    END IF;
+
+    IF v_correction.bill_id IS DISTINCT FROM v_bill.id THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Correction request does not reference this bill');
     END IF;
 
     -- Verify reading type is monthly
