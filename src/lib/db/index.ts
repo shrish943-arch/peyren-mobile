@@ -521,6 +521,51 @@ export async function getTenancyBills(tenancyId: string) {
   return (data ?? []) as Bill[];
 }
 
+export interface TenancyWithDetails extends Tenancy {
+  tenant: Tenant | null;
+  flat: Flat | null;
+  floor: Floor | null;
+}
+
+/** Fetch ended (moved out) tenancies for a building, with tenant, flat, and floor details. */
+export async function getTenanciesForBuilding(buildingId: string) {
+  const { data: tenancies, error } = await supabase
+    .from("tenancies")
+    .select("*")
+    .eq("building_id", buildingId)
+    .or("status.eq.ended,move_out_date.not.is.null")
+    .order("move_out_date", { ascending: false });
+  if (error) throw error;
+  const rows = (tenancies ?? []) as Tenancy[];
+  if (rows.length === 0) return [] as TenancyWithDetails[];
+
+  const tenantIds = [...new Set(rows.map((r) => r.tenant_id))];
+  const flatIds = [...new Set(rows.map((r) => r.flat_id))];
+
+  const [tenants, flats, floors] = await Promise.all([
+    tenantIds.length ? supabase.from("tenants").select("*").in("id", tenantIds) : { data: [] },
+    flatIds.length ? supabase.from("flats").select("*").in("id", flatIds) : { data: [] },
+    supabase.from("floors").select("*"),
+  ]);
+
+  const tenantMap = new Map<string, Tenant>();
+  (tenants.data ?? []).forEach((t) => tenantMap.set(t.id, t as Tenant));
+  const flatMap = new Map<string, Flat>();
+  (flats.data ?? []).forEach((f) => flatMap.set(f.id, f as Flat));
+  const floorMap = new Map<string, Floor>();
+  (floors.data ?? []).forEach((f) => floorMap.set(f.id, f as Floor));
+
+  return rows.map((t) => {
+    const flat = flatMap.get(t.flat_id) ?? null;
+    return {
+      ...t,
+      tenant: tenantMap.get(t.tenant_id) ?? null,
+      flat,
+      floor: flat ? (floorMap.get(flat.floor_id) ?? null) : null,
+    } as TenancyWithDetails;
+  });
+}
+
 /** Previous calendar month's monthly reading for a tenancy, else initial. */
 export async function previousReadingForTenancy(tenancyId: string, currentMonthKey: string) {
   const [y, m] = currentMonthKey.split("-").map(Number);

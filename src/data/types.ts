@@ -89,6 +89,7 @@ export interface Tenancy {
   id: string;
   tenant_id: string;
   flat_id: string;
+  building_id: string;
   move_in_date: string | null;
   move_out_date: string | null;
   status: string;

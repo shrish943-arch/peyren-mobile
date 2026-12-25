@@ -2,14 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ArrowLeft, Copy, DoorOpen, Pencil, Plus, User } from "lucide-react-native";
-import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, IconWell } from "@/components/clay/clay";
+import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ClaySurface, IconWell } from "@/components/clay/clay";
 import { ClaySheet, SheetRow } from "@/components/clay/sheet";
 import { Screen } from "@/components/clay/shell";
-import type { Building, Flat, Floor, Tenant } from "@/data/types";
+import type { Building, Flat, Floor, Tenant, Tenancy } from "@/data/types";
+import type { TenancyWithDetails } from "@/lib/db";
 import { useAppState } from "@/lib/app-state";
 import * as db from "@/lib/db";
+import { supabase } from "@/lib/supabase";
 import { inr } from "@/lib/format";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+type Tab = "present" | "movedOut";
 
 export default function BuildingDetail() {
   const { buildingId } = useLocalSearchParams<{ buildingId: string }>();
@@ -19,9 +23,11 @@ export default function BuildingDetail() {
   const [building, setBuilding] = useState<Building | null>(null);
   const [floors, setFloors] = useState<Floor[]>([]);
   const [flats, setFlats] = useState<Flat[]>([]);
-  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [activeTenancies, setActiveTenancies] = useState<Tenancy[]>([]);
+  const [movedOutTenancies, setMovedOutTenancies] = useState<TenancyWithDetails[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Flat | null>(null);
+  const [tab, setTab] = useState<Tab>("present");
   const [addOpen, setAddOpen] = useState(false);
   const [flatNumber, setFlatNumber] = useState("");
   const [floorNumber, setFloorNumber] = useState("");
@@ -38,9 +44,25 @@ export default function BuildingDetail() {
       const [fs, fls] = await Promise.all([db.floorsOfBuilding(b.id), db.flatsOfBuilding(b.id)]);
       setFloors(fs);
       setFlats(fls);
-      // Tenants for occupied flats
-      const ownerTenants = await db.listTenantsForOwner(b.owner_id);
-      setTenants(ownerTenants.filter((t) => t.flat_id && fls.some((f) => f.id === t.flat_id)));
+
+      // Active tenancies for current occupancy (Present tab)
+      const flatIds = fls.map((f) => f.id);
+      let active: Tenancy[] = [];
+      if (flatIds.length > 0) {
+        const { data, error } = await supabase
+          .from("tenancies")
+          .select("*")
+          .in("flat_id", flatIds)
+          .eq("status", "active")
+          .is("move_out_date", null);
+        if (error) throw error;
+        active = (data ?? []) as Tenancy[];
+      }
+      setActiveTenancies(active);
+
+      // Ended tenancies for historical occupancy (Moved Out tab)
+      const movedOut = await db.getTenanciesForBuilding(b.id);
+      setMovedOutTenancies(movedOut);
     } catch (e) {
       if (__DEV__) console.warn(e);
     } finally {
@@ -52,7 +74,14 @@ export default function BuildingDetail() {
     load();
   }, [load]);
 
-  const tenantOfFlat = (flatId: string) => tenants.find((t) => t.flat_id === flatId);
+  const tenantOfFlat = (flatId: string) => {
+    const tenancy = activeTenancies.find((t) => t.flat_id === flatId);
+    if (!tenancy) return null;
+    // Tenant record is not joined in the active tenancies query; look up by tenant_id.
+    return null;
+  };
+
+  const activeTenancyForFlat = (flatId: string) => activeTenancies.find((t) => t.flat_id === flatId);
 
   const resetAddForm = () => {
     setFlatNumber("");
@@ -98,6 +127,9 @@ export default function BuildingDetail() {
     );
   }
 
+  const presentCount = flats.filter((f) => activeTenancyForFlat(f.id)).length;
+  const movedOutCount = movedOutTenancies.length;
+
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingTop: insets.top + 8, paddingHorizontal: 20, paddingBottom: 12 }}>
@@ -122,42 +154,156 @@ export default function BuildingDetail() {
           </View>
           <Text style={{ marginTop: 8, color: colors.primaryForeground, opacity: 0.85 }}>Tenants use this code to request joining.</Text>
         </ClayCard>
-        {floors.map((floor) => {
-          const floorFlats = flats.filter((f) => f.floor_id === floor.id);
-          return (
-            <View key={floor.id} style={{ gap: 12 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Floor {floor.floor_number}</Text>
-                <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 12, color: colors.mutedForeground }}>{floorFlats.length} flats</Text>
+
+        {/* Tabs */}
+        <View style={{ flexDirection: "row", marginHorizontal: 20, marginTop: 16, marginBottom: 12, gap: 4 }}>
+          <Pressable
+            onPress={() => setTab("present")}
+            style={[
+              { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 12 },
+              tab === "present"
+                ? { backgroundColor: colors.primary, shadowColor: colors.primary, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 6, elevation: 4 }
+                : { backgroundColor: colors.secondary },
+            ]}
+          >
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 14, color: tab === "present" ? colors.primaryForeground : colors.foreground }}>
+              Present ({presentCount})
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setTab("movedOut")}
+            style={[
+              { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 12 },
+              tab === "movedOut"
+                ? { backgroundColor: colors.primary, shadowColor: colors.primary, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 6, elevation: 4 }
+                : { backgroundColor: colors.secondary },
+            ]}
+          >
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 14, color: tab === "movedOut" ? colors.primaryForeground : colors.foreground }}>
+              Moved Out ({movedOutCount})
+            </Text>
+          </Pressable>
+        </View>
+
+        {tab === "present" ? (
+          <>
+            {floors.map((floor) => {
+              const floorFlats = flats.filter((f) => f.floor_id === floor.id);
+              return (
+                <View key={floor.id} style={{ gap: 12 }}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                    <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Floor {floor.floor_number}</Text>
+                    <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 12, color: colors.mutedForeground }}>{floorFlats.length} flats</Text>
+                  </View>
+                  {floorFlats.map((flat) => {
+                    const tenancy = activeTenancyForFlat(flat.id);
+                    const isOccupied = Boolean(tenancy);
+                    return (
+                      <Pressable key={flat.id} onPress={() => setSelected(flat)}>
+                        <ClayCard>
+                          <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+                            <IconWell>
+                              <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 12, color: colors.foreground }}>{flat.flat_number}</Text>
+                            </IconWell>
+                            <View style={{ flex: 1 }}>
+                              <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{isOccupied ? "Occupied" : "Vacant"}</Text>
+                              {flat.status === "occupied" ? (
+                                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>{inr(flat.rent_amount)} / month</Text>
+                              ) : null}
+                            </View>
+                            <ClayBadge tone={isOccupied ? "success" : "warning"}>{isOccupied ? "occupied" : "vacant"}</ClayBadge>
+                          </View>
+                        </ClayCard>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              );
+            })}
+            <ClayButton variant="primary" size="lg" onPress={() => setAddOpen(true)}>
+              <Plus size={18} color={colors.primaryForeground} />
+              <BtnLabel color={colors.primaryForeground}>Add flat</BtnLabel>
+            </ClayButton>
+          </>
+        ) : (
+          <>
+            {movedOutTenancies.length === 0 ? (
+              <View style={{ paddingHorizontal: 20, paddingTop: 24 }}>
+                <ClayCard style={{ alignItems: "center", paddingVertical: 40 }}>
+                  <ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}>
+                    <User size={32} color={colors.mutedForeground} />
+                  </ClaySurface>
+                  <Text style={{ fontFamily: "Baloo2_700Bold", fontSize: 18, color: colors.foreground, marginTop: 12 }}>No previous tenants</Text>
+                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.mutedForeground, textAlign: "center", maxWidth: 220, marginTop: 4 }}>
+                    No previous tenants in this building.
+                  </Text>
+                </ClayCard>
               </View>
-              {floorFlats.map((flat) => {
-                const tenant = tenantOfFlat(flat.id);
-                return (
-                  <Pressable key={flat.id} onPress={() => setSelected(flat)}>
-                    <ClayCard>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-                        <IconWell>
-                          <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 12, color: colors.foreground }}>{flat.flat_number}</Text>
-                        </IconWell>
-                        <View style={{ flex: 1 }}>
-                          <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{tenant ? tenant.full_name : "Vacant"}</Text>
-                          {flat.status === "occupied" ? (
-                            <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>{inr(flat.rent_amount)} / month</Text>
-                          ) : null}
+            ) : (
+              <View style={{ paddingHorizontal: 20, gap: 12, paddingBottom: 24 }}>
+                {movedOutTenancies.map((t) => {
+                  const flat = t.flat;
+                  const floor = t.floor;
+                  const tenant = t.tenant;
+                  return (
+                    <ClayCard key={t.id}>
+                      <View style={{ gap: 10 }}>
+                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                          <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>
+                            {tenant?.full_name ?? "Unknown tenant"}
+                          </Text>
+                          <ClayBadge tone="danger">Moved out</ClayBadge>
                         </View>
-                        <ClayBadge tone={flat.status === "occupied" ? "success" : "warning"}>{flat.status}</ClayBadge>
+                        <View style={{ flexDirection: "row", gap: 16, flexWrap: "wrap" }}>
+                          <View style={{ flex: 1, minWidth: 140 }}>
+                            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, letterSpacing: 1, textTransform: "uppercase", color: colors.mutedForeground }}>
+                              Flat
+                            </Text>
+                            <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 14, color: colors.foreground }}>{flat?.flat_number ?? "—"}</Text>
+                          </View>
+                          <View style={{ flex: 1, minWidth: 140 }}>
+                            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, letterSpacing: 1, textTransform: "uppercase", color: colors.mutedForeground }}>
+                              Floor
+                            </Text>
+                            <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 14, color: colors.foreground }}>{floor ? `Floor ${floor.floor_number}` : "—"}</Text>
+                          </View>
+                        </View>
+                        <View style={{ flexDirection: "row", gap: 16, flexWrap: "wrap", marginTop: 8 }}>
+                          <View style={{ flex: 1, minWidth: 140 }}>
+                            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, letterSpacing: 1, textTransform: "uppercase", color: colors.mutedForeground }}>
+                              Move-in
+                            </Text>
+                            <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 14, color: colors.foreground }}>{t.move_in_date ?? "—"}</Text>
+                          </View>
+                          <View style={{ flex: 1, minWidth: 140 }}>
+                            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, letterSpacing: 1, textTransform: "uppercase", color: colors.mutedForeground }}>
+                              Move-out
+                            </Text>
+                            <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 14, color: colors.foreground }}>{t.move_out_date ?? "—"}</Text>
+                          </View>
+                        </View>
+                        {tenant?.phone && (
+                          <View style={{ flexDirection: "row", gap: 16, marginTop: 8 }}>
+                            <View style={{ flex: 1, minWidth: 140 }}>
+                              <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, letterSpacing: 1, textTransform: "uppercase", color: colors.mutedForeground }}>
+                                Contact
+                              </Text>
+                              <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 14, color: colors.foreground }}>{tenant.phone}</Text>
+                            </View>
+                          </View>
+                        )}
+                        <ClayButton size="lg" onPress={() => tenant && router.push(`/owner/tenants/${tenant.id}`)}>
+                          <User size={16} color={colors.foreground} />
+                          <BtnLabel>View tenant</BtnLabel>
+                        </ClayButton>
                       </View>
                     </ClayCard>
-                  </Pressable>
-                );
-              })}
-            </View>
-          );
-        })}
-        <ClayButton variant="primary" size="lg" onPress={() => setAddOpen(true)}>
-          <Plus size={18} color={colors.primaryForeground} />
-          <BtnLabel color={colors.primaryForeground}>Add flat</BtnLabel>
-        </ClayButton>
+                  );
+                })}
+              </View>
+            )}
+          </>
+        )}
       </Screen>
       <ClaySheet open={Boolean(selected)} onClose={() => setSelected(null)} title={selected ? `Flat ${selected.flat_number}` : ""} subtitle={building.name}>
         {selected ? (
@@ -166,16 +312,16 @@ export default function BuildingDetail() {
             {selected.status === "occupied" && (
               <SheetRow label="Monthly rent" value={inr(selected.rent_amount)} />
             )}
-            <SheetRow label="Tenant" value={tenantOfFlat(selected.id)?.full_name ?? "—"} />
+            <SheetRow label="Tenant" value={activeTenancyForFlat(selected.id) ? "Occupied" : "—"} />
             <SheetRow label="Rate per unit" value={`₹${building.rate_per_unit}`} />
             <ClayButton variant="primary" size="lg">
               <Pencil size={16} color={colors.primaryForeground} />
               <BtnLabel color={colors.primaryForeground}>Edit flat</BtnLabel>
             </ClayButton>
-            {tenantOfFlat(selected.id) ? (
-              <ClayButton size="lg" onPress={() => router.push(`/owner/tenants/${tenantOfFlat(selected.id)!.id}`)}>
-                <User size={16} color={colors.foreground} />
-                <BtnLabel>View tenant</BtnLabel>
+            {activeTenancyForFlat(selected.id) ? (
+              <ClayButton size="lg">
+                <DoorOpen size={16} color={colors.foreground} />
+                <BtnLabel>Vacant</BtnLabel>
               </ClayButton>
             ) : (
               <ClayButton size="lg">
