@@ -936,51 +936,11 @@ export const MESSAGES_TABLE_AVAILABLE = true;
 
 const MAX_MESSAGE_LENGTH = 2000;
 
-/** Get (or create) the conversation for a tenancy. Server-authoritative: uses the tenancy's recorded owner/tenant. */
+/** Get (or create) the conversation for a tenancy via a SECURITY DEFINER RPC.
+ * All participant IDs are derived server-side from the tenancy record; never trusted from the client. */
 export async function getOrCreateConversationForTenancy(tenancyId: string): Promise<Conversation | null> {
-  // First try to find an existing conversation for this tenancy.
-  const { data: existing } = await supabase
-    .from("conversations")
-    .select("*")
-    .eq("tenancy_id", tenancyId)
-    .maybeSingle();
-  if (existing) return existing as Conversation;
-
-  // Load the tenancy to derive owner/tenant/building server-side.
-  const { data: tenancy, error: tErr } = await supabase
-    .from("tenancies")
-    .select("id, tenant_id, flat_id, building_id")
-    .eq("id", tenancyId)
-    .maybeSingle();
-  if (tErr || !tenancy) return null;
-
-  // Resolve owner_id and tenant_id as auth user ids.
-  // Tenant record links to auth via auth_user_id; owner is the building's owner_id.
-  const { data: tenantRow } = await supabase
-    .from("tenants")
-    .select("auth_user_id")
-    .eq("id", (tenancy as Tenancy).tenant_id)
-    .maybeSingle();
-  const { data: buildingRow } = await supabase
-    .from("buildings")
-    .select("owner_id")
-    .eq("id", (tenancy as Tenancy).building_id)
-    .maybeSingle();
-
-  const tenantAuthId = (tenantRow as { auth_user_id?: string } | null)?.auth_user_id;
-  const ownerId = (buildingRow as { owner_id?: string } | null)?.owner_id;
-
-  if (!tenantAuthId || !ownerId) return null;
-
   const { data, error } = await supabase
-    .from("conversations")
-    .insert({
-      tenancy_id: tenancyId,
-      building_id: (tenancy as Tenancy).building_id,
-      owner_id: ownerId,
-      tenant_id: tenantAuthId,
-    })
-    .select("*")
+    .rpc("get_or_create_conversation_for_tenancy", { p_tenancy_id: tenancyId })
     .single();
   if (error) throw error;
   return data as Conversation;
@@ -1032,12 +992,20 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
 
   // Resolve participant names, building names, flat numbers
   const tenantIds = [...new Set(convs.map((c) => c.tenant_id))];
+  const ownerIds = [...new Set(convs.map((c) => c.owner_id))];
   const buildingIds = [...new Set(convs.map((c) => c.building_id))];
 
   const { data: tenantRows } = await supabase.from("tenants").select("id, auth_user_id, full_name").in("auth_user_id", tenantIds);
   const tenantByAuthId = new Map<string, string>();
   for (const t of (tenantRows ?? [])) {
     tenantByAuthId.set((t as { auth_user_id: string; full_name: string }).auth_user_id, (t as { full_name: string }).full_name);
+  }
+
+  // Resolve owner display names from user_profiles
+  const { data: ownerProfileRows } = await supabase.from("user_profiles").select("id, full_name").in("id", ownerIds);
+  const ownerNameById = new Map<string, string>();
+  for (const p of (ownerProfileRows ?? [])) {
+    ownerNameById.set((p as { id: string; full_name: string }).id, (p as { full_name: string }).full_name);
   }
 
   const { data: buildingRows } = await supabase.from("buildings").select("id, name").in("id", buildingIds);
@@ -1063,7 +1031,10 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
   return convs.map((c) => {
     const last = lastByConv.get(c.id);
     const otherParticipantId = role === "tenant" ? c.owner_id : c.tenant_id;
-    const otherParticipantName = role === "tenant" ? "Owner" : tenantByAuthId.get(c.tenant_id) ?? "Tenant";
+    const otherParticipantName =
+      role === "tenant"
+        ? ownerNameById.get(c.owner_id) ?? "Property owner"
+        : tenantByAuthId.get(c.tenant_id) ?? "Tenant";
     return {
       ...c,
       other_participant_name: otherParticipantName,
@@ -1131,14 +1102,10 @@ export async function sendConversationMessage(input: {
   } as ConversationMessage;
 }
 
-/** Mark incoming messages in a conversation as read (only messages not sent by the user). */
+/** Mark incoming messages in a conversation as read via a SECURITY DEFINER RPC.
+ * Only updates read_at on eligible incoming messages; never modifies content, sender_id, conversation_id, or created_at. */
 export async function markConversationMessagesRead(conversationId: string, userId: string): Promise<void> {
-  const { error } = await supabase
-    .from("messages")
-    .update({ read_at: new Date().toISOString() })
-    .eq("conversation_id", conversationId)
-    .is("read_at", null)
-    .neq("sender_id", userId);
+  const { error } = await supabase.rpc("mark_conversation_messages_read", { p_conversation_id: conversationId });
   if (error) throw error;
 }
 

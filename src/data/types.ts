@@ -367,9 +367,12 @@ export type Database = {
         Relationships: Rel[];
       };
       messages: {
-        Row: Message;
-        Insert: Omit<Message, "id" | "created_at"> & { id?: string; created_at?: string };
-        Update: Partial<Omit<Message, "id" | "created_at">>;
+        Row: ConversationMessage;
+        Insert: Omit<ConversationMessage, "id" | "created_at"> & {
+          id?: string;
+          created_at?: string;
+        };
+        Update: Partial<Omit<ConversationMessage, "id" | "created_at">>;
         Relationships: Rel[];
       };
       conversations: {
@@ -380,25 +383,6 @@ export type Database = {
           updated_at?: string;
         };
         Update: Partial<Omit<Conversation, "id" | "created_at">>;
-        Relationships: Rel[];
-      };
-      conversation_messages: {
-        Row: ConversationMessage;
-        Insert: Omit<ConversationMessage, "id" | "created_at"> & {
-          id?: string;
-          created_at?: string;
-        };
-        Update: Partial<Omit<ConversationMessage, "id" | "created_at">>;
-        Relationships: Rel[];
-      };
-      plans: {
-        Row: Plan;
-        Insert: Omit<Plan, "id" | "created_at" | "updated_at"> & {
-          id?: string;
-          created_at?: string;
-          updated_at?: string;
-        };
-        Update: Partial<Omit<Plan, "id" | "created_at">>;
         Relationships: Rel[];
       };
       subscriptions: {

@@ -1,6 +1,7 @@
 -- Migration: Add owner–tenant messaging tables (conversations + messages)
 -- Production schema has no messages/conversations tables yet.
 -- Conversations are keyed by tenancy_id to guarantee tenancy isolation.
+-- All participant IDs are derived server-side from tenancy records; never trusted from the client.
 
 -- 1. conversations table
 CREATE TABLE IF NOT EXISTS public.conversations (
@@ -32,7 +33,7 @@ CREATE TABLE IF NOT EXISTS public.messages (
     read_at TIMESTAMPTZ NULL
 );
 
--- Indexes for message history and realtime subscriptions
+-- Indexes for message history, pagination, and unread queries
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_created_at
 ON public.messages(conversation_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_sender_id ON public.messages(sender_id);
@@ -42,7 +43,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_read_at ON public.messages(read_at);
 ALTER TABLE public.conversations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
 
--- 4. Conversations policies
+-- 4. Conversations policies (SELECT only — no INSERT/UPDATE/UPDATE policies on the table)
 
 -- Tenants can view only their own conversations
 DROP POLICY IF EXISTS "Tenants can view their own conversations" ON public.conversations;
@@ -93,81 +94,158 @@ USING (
     )
 );
 
--- Tenants can send messages only in their own conversations
-DROP POLICY IF EXISTS "Tenants can send messages in their conversations" ON public.messages;
-CREATE POLICY "Tenants can send messages in their conversations"
+-- No UPDATE policy on messages: read receipts go through a SECURITY DEFINER RPC.
+
+-- Messages INSERT policy: validates sender authorization and message content server-side.
+DROP POLICY IF EXISTS "Participants can send messages in their own conversations" ON public.messages;
+CREATE POLICY "Participants can send messages in their own conversations"
 ON public.messages
 FOR INSERT
 WITH CHECK (
-    EXISTS (
+    sender_id = auth.uid()
+    AND length(trim(content)) > 0
+    AND length(content) <= 2000
+    AND EXISTS (
         SELECT 1 FROM public.conversations c
         WHERE c.id = messages.conversation_id
-        AND c.tenant_id = auth.uid()
-        AND messages.sender_id = auth.uid()
+        AND (
+            c.tenant_id = auth.uid()
+            OR c.owner_id = auth.uid()
+        )
     )
 );
 
--- Owners can send messages only in conversations for their properties
-DROP POLICY IF EXISTS "Owners can send messages in their conversations" ON public.messages;
-CREATE POLICY "Owners can send messages in their conversations"
-ON public.messages
-FOR INSERT
-WITH CHECK (
-    EXISTS (
-        SELECT 1 FROM public.conversations c
-        JOIN public.buildings b ON b.id = c.building_id
-        WHERE c.id = messages.conversation_id
-        AND b.owner_id = auth.uid()
-        AND messages.sender_id = auth.uid()
-    )
-);
-
--- Tenants can mark only incoming messages as read
-DROP POLICY IF EXISTS "Tenants can mark incoming messages as read" ON public.messages;
-CREATE POLICY "Tenants can mark incoming messages as read"
-ON public.messages
-FOR UPDATE
-USING (
-    EXISTS (
-        SELECT 1 FROM public.conversations c
-        WHERE c.id = messages.conversation_id
-        AND c.tenant_id = auth.uid()
-        AND messages.sender_id <> auth.uid()
-    )
+-- 6. SECURITY DEFINER RPC: get_or_create_conversation_for_tenancy
+-- Derives all participant IDs from the tenancy record; never trusts client-supplied IDs.
+CREATE OR REPLACE FUNCTION public.get_or_create_conversation_for_tenancy(p_tenancy_id uuid)
+RETURNS TABLE (
+    id uuid,
+    tenancy_id uuid,
+    building_id uuid,
+    owner_id uuid,
+    tenant_id uuid,
+    created_at timestamptz,
+    updated_at timestamptz
 )
-WITH CHECK (
-    EXISTS (
-        SELECT 1 FROM public.conversations c
-        WHERE c.id = messages.conversation_id
-        AND c.tenant_id = auth.uid()
-        AND messages.sender_id <> auth.uid()
-    )
-);
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = 'public'
+AS $$
+DECLARE
+    v_tenant_auth_id uuid;
+    v_owner_id uuid;
+    v_building_id uuid;
+    v_existing_id uuid;
+BEGIN
+    -- Require the tenancy to exist
+    SELECT t.tenant_id, t.building_id
+    INTO v_tenant_auth_id, v_building_id
+    FROM public.tenancies t
+    WHERE t.id = p_tenancy_id;
 
--- Owners can mark only incoming messages as read
-DROP POLICY IF EXISTS "Owners can mark incoming messages as read" ON public.messages;
-CREATE POLICY "Owners can mark incoming messages as read"
-ON public.messages
-FOR UPDATE
-USING (
-    EXISTS (
-        SELECT 1 FROM public.conversations c
-        JOIN public.buildings b ON b.id = c.building_id
-        WHERE c.id = messages.conversation_id
-        AND b.owner_id = auth.uid()
-        AND messages.sender_id <> auth.uid()
-    )
-)
-WITH CHECK (
-    EXISTS (
-        SELECT 1 FROM public.conversations c
-        JOIN public.buildings b ON b.id = c.building_id
-        WHERE c.id = messages.conversation_id
-        AND b.owner_id = auth.uid()
-        AND messages.sender_id <> auth.uid()
-    )
-);
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Tenancy not found';
+    END IF;
 
--- 6. Realtime: enable replication for realtime subscriptions
+    -- Resolve tenant's auth_user_id from the tenants table
+    SELECT tn.auth_user_id
+    INTO v_tenant_auth_id
+    FROM public.tenants tn
+    WHERE tn.id = v_tenant_auth_id;
+
+    IF v_tenant_auth_id IS NULL THEN
+        RAISE EXCEPTION 'Tenant auth user not found';
+    END IF;
+
+    -- Resolve building owner_id
+    SELECT b.owner_id
+    INTO v_owner_id
+    FROM public.buildings b
+    WHERE b.id = v_building_id;
+
+    IF v_owner_id IS NULL THEN
+        RAISE EXCEPTION 'Building owner not found';
+    END IF;
+
+    -- Verify caller is either the tenant or the owner
+    IF auth.uid() IS DISTINCT FROM v_tenant_auth_id AND auth.uid() IS DISTINCT FROM v_owner_id THEN
+        RAISE EXCEPTION 'Unauthorized: caller is not a participant in this tenancy';
+    END IF;
+
+    -- Try to find an existing conversation for this tenancy
+    SELECT id INTO v_existing_id
+    FROM public.conversations
+    WHERE tenancy_id = p_tenancy_id
+    LIMIT 1;
+
+    IF v_existing_id IS NOT NULL THEN
+        RETURN QUERY
+        SELECT id, tenancy_id, building_id, owner_id, tenant_id, created_at, updated_at
+        FROM public.conversations
+        WHERE id = v_existing_id;
+        RETURN;
+    END IF;
+
+    -- Create a new conversation (unique index on tenancy_id prevents duplicates under concurrency)
+    RETURN QUERY
+    INSERT INTO public.conversations (tenancy_id, building_id, owner_id, tenant_id)
+    VALUES (p_tenancy_id, v_building_id, v_owner_id, v_tenant_auth_id)
+    RETURNING id, tenancy_id, building_id, owner_id, tenant_id, created_at, updated_at;
+END;
+$$;
+
+-- Revoke from PUBLIC and anon; grant only to authenticated
+REVOKE ALL ON FUNCTION public.get_or_create_conversation_for_tenancy(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_or_create_conversation_for_tenancy(uuid) FROM anon;
+GRANT EXECUTE ON FUNCTION public.get_or_create_conversation_for_tenancy(uuid) TO authenticated;
+
+-- 7. SECURITY DEFINER RPC: mark_conversation_messages_read
+-- Updates only eligible incoming messages whose read_at IS NULL.
+-- Never allows changing content, sender_id, conversation_id, or created_at.
+CREATE OR REPLACE FUNCTION public.mark_conversation_messages_read(p_conversation_id uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = 'public'
+AS $$
+DECLARE
+    v_caller_uid uuid;
+    v_is_tenant boolean;
+    v_is_owner boolean;
+BEGIN
+    v_caller_uid := auth.uid();
+
+    -- Determine if caller is the tenant or owner of this conversation
+    SELECT
+        (c.tenant_id = v_caller_uid),
+        (c.owner_id = v_caller_uid)
+    INTO v_is_tenant, v_is_owner
+    FROM public.conversations c
+    WHERE c.id = p_conversation_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Conversation not found';
+    END IF;
+
+    IF NOT (v_is_tenant OR v_is_owner) THEN
+        RAISE EXCEPTION 'Unauthorized: caller is not a participant in this conversation';
+    END IF;
+
+    -- Update only incoming messages (not sent by the caller) whose read_at IS NULL.
+    -- Only the read_at column is modified; content, sender_id, conversation_id, created_at are untouched.
+    UPDATE public.messages
+    SET read_at = NOW()
+    WHERE conversation_id = p_conversation_id
+      AND read_at IS NULL
+      AND sender_id <> v_caller_uid;
+END;
+$$;
+
+-- Revoke from PUBLIC and anon; grant only to authenticated
+REVOKE ALL ON FUNCTION public.mark_conversation_messages_read(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.mark_conversation_messages_read(uuid) FROM anon;
+GRANT EXECUTE ON FUNCTION public.mark_conversation_messages_read(uuid) TO authenticated;
+
+-- 8. Realtime: enable replication for realtime subscriptions
 ALTER PUBLICATION supabase_realtime ADD TABLE public.conversations;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.messages;
