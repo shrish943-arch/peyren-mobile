@@ -6,8 +6,13 @@ import type {
   Floor,
   JoinRequest,
   Message,
+  OwnerApproveJoinRequestResult,
+  OwnerMoveOutTenancyResult,
   Plan,
+  SubmitInitialReadingResult,
+  SubmitMonthlyReadingResult,
   SubscriptionWithPlan,
+  Tenancy,
   Tenant,
 } from "@/data/types";
 import type { ReadingWindowStatus } from "@/data/types";
@@ -384,6 +389,189 @@ export async function rejectMoveOut(requestId: string) {
   return rejectJoinRequest(requestId);
 }
 
+// ── Tenancy RPC wrappers ───────────────────────────────────
+
+export async function ownerApproveJoinRequest(input: {
+  joinRequestId: string;
+  flatId: string;
+  moveInDate: string;
+}) {
+  const { data, error } = await supabase.rpc("owner_approve_join_request", {
+    p_join_request_id: input.joinRequestId,
+    p_flat_id: input.flatId,
+    p_move_in_date: input.moveInDate,
+  });
+  if (error) throw error;
+  return data as OwnerApproveJoinRequestResult;
+}
+
+export async function ownerMoveOutTenancy(input: {
+  tenancyId: string;
+  moveOutDate: string;
+}) {
+  const { data, error } = await supabase.rpc("owner_move_out_tenancy", {
+    p_tenancy_id: input.tenancyId,
+    p_move_out_date: input.moveOutDate,
+  });
+  if (error) throw error;
+  return data as OwnerMoveOutTenancyResult;
+}
+
+export async function submitInitialReadingForTenancy(input: {
+  tenancyId: string;
+  readingValue: number;
+  photoPath: string;
+}) {
+  const val = Number(input.readingValue);
+  if (!Number.isFinite(val) || val < 0) throw new Error("Please enter a valid meter reading");
+  const { data, error } = await supabase.rpc("submit_initial_reading_for_tenancy", {
+    p_tenancy_id: input.tenancyId,
+    p_reading_value: val,
+    p_photo_path: input.photoPath,
+  });
+  if (error) throw error;
+  return data as SubmitInitialReadingResult;
+}
+
+export async function submitMonthlyReadingForTenancy(input: {
+  tenancyId: string;
+  readingValue: number;
+  month: string;
+  photoPath: string;
+}) {
+  const val = Number(input.readingValue);
+  if (!Number.isFinite(val)) throw new Error("Please enter a valid meter reading");
+  const { data, error } = await supabase.rpc("submit_monthly_reading_for_tenancy", {
+    p_tenancy_id: input.tenancyId,
+    p_reading_value: val,
+    p_month: input.month,
+    p_photo_path: input.photoPath,
+  });
+  if (error) throw error;
+  return data as SubmitMonthlyReadingResult;
+}
+
+// ── Tenancy-aware reads ────────────────────────────────────
+
+export async function getActiveTenancyForTenant(tenantId: string) {
+  const { data, error } = await supabase
+    .from("tenancies")
+    .select("*")
+    .eq("tenant_id", tenantId)
+    .eq("status", "active")
+    .is("move_out_date", null)
+    .maybeSingle();
+  if (error) throw error;
+  return data as Tenancy | null;
+}
+
+export async function getInitialReadingForTenancy(tenancyId: string) {
+  const { data, error } = await supabase
+    .from("electricity_meters")
+    .select("*")
+    .eq("tenancy_id", tenancyId)
+    .eq("reading_type", "initial")
+    .eq("reading_status", "submitted")
+    .order("submitted_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return (data as ElectricityMeter | null) ?? null;
+}
+
+export async function hasInitialReadingForTenancy(tenancyId: string) {
+  const { data, error } = await supabase
+    .from("electricity_meters")
+    .select("id")
+    .eq("tenancy_id", tenancyId)
+    .eq("reading_type", "initial")
+    .eq("reading_status", "submitted")
+    .limit(1);
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+
+export async function hasAnyReadingForTenancy(tenancyId: string) {
+  const { data, error } = await supabase
+    .from("electricity_meters")
+    .select("id")
+    .eq("tenancy_id", tenancyId)
+    .limit(1);
+  if (error) throw error;
+  return (data?.length ?? 0) > 0;
+}
+
+export async function getTenancyReadings(tenancyId: string) {
+  const { data, error } = await supabase
+    .from("electricity_meters")
+    .select("*")
+    .eq("tenancy_id", tenancyId)
+    .order("submitted_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as ElectricityMeter[];
+}
+
+export async function getTenancyBills(tenancyId: string) {
+  const { data, error } = await supabase
+    .from("bills")
+    .select("*")
+    .eq("tenancy_id", tenancyId)
+    .order("month", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as Bill[];
+}
+
+/** Previous calendar month's monthly reading for a tenancy, else initial. */
+export async function previousReadingForTenancy(tenancyId: string, currentMonthKey: string) {
+  const [y, m] = currentMonthKey.split("-").map(Number);
+  const prev = new Date(y, m - 1 - 1, 1);
+  const prevKey = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}-01`;
+  const { data: prevMonthly } = await supabase
+    .from("electricity_meters")
+    .select("*")
+    .eq("tenancy_id", tenancyId)
+    .eq("reading_type", "monthly")
+    .eq("reading_month", prevKey)
+    .maybeSingle();
+  if (prevMonthly) return prevMonthly as ElectricityMeter;
+
+  const { data: initial } = await supabase
+    .from("electricity_meters")
+    .select("*")
+    .eq("tenancy_id", tenancyId)
+    .eq("reading_type", "initial")
+    .limit(1);
+  return (initial?.[0] as ElectricityMeter | undefined) ?? null;
+}
+
+/** This month's monthly reading row for a tenancy (already submitted?). */
+export async function thisMonthReadingForTenancy(tenancyId: string, currentMonthKey: string) {
+  const { data, error } = await supabase
+    .from("electricity_meters")
+    .select("*")
+    .eq("tenancy_id", tenancyId)
+    .eq("reading_type", "monthly")
+    .eq("reading_month", currentMonthKey)
+    .maybeSingle();
+  if (error) throw error;
+  return data as ElectricityMeter | null;
+}
+
+/** Bill row for a month for a tenancy. Web stores `bills.month` as `YYYY-MM`;
+ * legacy mobile rows used `YYYY-MM-01`. Check both so neither is missed. */
+export async function billForTenancyMonth(tenancyId: string, monthKeyOrBillMonth: string) {
+  const billMonth = monthKeyOrBillMonth.slice(0, 7);
+  const legacy = `${billMonth}-01`;
+  const { data, error } = await supabase
+    .from("bills")
+    .select("*")
+    .eq("tenancy_id", tenancyId)
+    .in("month", [billMonth, legacy])
+    .maybeSingle();
+  if (error) throw error;
+  return data as Bill | null;
+}
+
 // ── Meters / bills ─────────────────────────────────────────
 
 export async function hasAnyReadingForFlat(flatId: string, submittedBy?: string) {
@@ -403,6 +591,20 @@ export async function hasInitialReading(flatId: string) {
     .limit(1);
   if (error) throw error;
   return (data?.length ?? 0) > 0;
+}
+
+/** Fetch the initial baseline reading row for a flat (reading_type = 'initial'). */
+export async function getInitialReadingForFlat(flatId: string) {
+  const { data, error } = await supabase
+    .from("electricity_meters")
+    .select("*")
+    .eq("flat_id", flatId)
+    .eq("reading_type", "initial")
+    .order("submitted_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  return (data as ElectricityMeter | null) ?? null;
 }
 
 export async function previousReadingForFlat(flatId: string, currentMonthKey: string) {

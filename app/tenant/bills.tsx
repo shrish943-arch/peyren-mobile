@@ -26,7 +26,8 @@ export default function BillsScreen() {
     }
     if (!isRefresh) setLoading(true);
     try {
-      setMine(await db.billsOfTenant(tenant.id));
+      const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+      setMine(tenancy ? await db.getTenancyBills(tenancy.id) : []);
     } catch (e) {
       if (__DEV__) console.warn(e);
     } finally {

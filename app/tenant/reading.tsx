@@ -12,6 +12,7 @@ import * as db from "@/lib/db";
 import { useTenantSelf } from "@/lib/flow-gates";
 import { currentMonthKey, monthLabel, round2 } from "@/lib/format";
 import { discardMeterPhoto, uploadMeterPhoto } from "@/lib/meter-photo";
+import { supabase } from "@/lib/supabase";
 
 /**
  * Reading submission with fixed monthly window:
@@ -23,7 +24,7 @@ import { discardMeterPhoto, uploadMeterPhoto } from "@/lib/meter-photo";
 export default function ReadingScreen() {
   const { colors } = useAppState();
   const { user } = useAuth();
-  const { flat, building, loading: tenantLoading, loadError: tenantError, refresh: refreshTenant } = useTenantSelf();
+  const { tenant, flat, building, loading: tenantLoading, loadError: tenantError, refresh: refreshTenant } = useTenantSelf();
   const [value, setValue] = useState("");
   const [photo, setPhoto] = useState<MeterPhoto | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -47,20 +48,22 @@ export default function ReadingScreen() {
   const billMonth = monthKey.slice(0, 7); // YYYY-MM format for billing
 
   const loadData = useCallback(async (isRefresh = false) => {
-    if (!flat) {
+    if (!flat || !tenant) {
       setLoadingPrev(false);
       return;
     }
     if (!isRefresh) setLoadingPrev(true);
     setLoadError(null);
     try {
+      const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+      const tenancyId = tenancy?.id ?? null;
       const [baseline, thisMonth, bill, window] = await Promise.all([
-        db.previousReadingForFlat(flat.id, monthKey),
-        db.thisMonthReadingForFlat(flat.id, monthKey),
-        db.billForFlatMonth(flat.id, monthKey),
+        tenancyId ? db.previousReadingForTenancy(tenancyId, monthKey) : null,
+        tenancyId ? db.thisMonthReadingForTenancy(tenancyId, monthKey) : null,
+        tenancyId ? db.billForTenancyMonth(tenancyId, monthKey) : null,
         db.getReadingWindowStatus(flat.id, billMonth),
       ]);
-      setPrev(baseline);
+      setPrev(baseline ?? null);
       setWindowStatus(window);
       
       // Check if reading already submitted (and bill locked)
@@ -163,19 +166,29 @@ export default function ReadingScreen() {
     try {
       const photoPath = await uploadMeterPhoto(photo, flat.id, "monthly");
       try {
-        const result = await db.submitMonthlyReadingWithWindow({
-          flatId: flat.id,
-          submittedBy: user.id,
-          readingValue: parsed,
-          month: billMonth,
-          photoUrl: photoPath,
-        });
-        if (!result.success) {
+        if (!tenant) {
           await discardMeterPhoto(photoPath);
-          Alert.alert("Submit failed", result.error ?? "Submission failed");
+          Alert.alert("No active tenant", "Could not find an active tenant.");
           return;
         }
-        setSubmitted(result.reading ?? null);
+        const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+        if (!tenancy) {
+          await discardMeterPhoto(photoPath);
+          Alert.alert("No active tenancy", "Could not find an active tenancy for this tenant.");
+          return;
+        }
+        const result = await supabase.rpc("submit_monthly_reading_for_tenancy", {
+          p_tenancy_id: tenancy.id,
+          p_reading_value: parsed,
+          p_month: billMonth,
+          p_photo_path: photoPath,
+        });
+        if (result.error) {
+          await discardMeterPhoto(photoPath);
+          Alert.alert("Submit failed", result.error.message ?? "Submission failed");
+          return;
+        }
+        setSubmitted(result.data?.reading ?? null);
         setBillLocked(true);
         setWindowStatus(prev => prev ? { ...prev, status: "submitted" } : null);
         setReloadKey(k => k + 1);

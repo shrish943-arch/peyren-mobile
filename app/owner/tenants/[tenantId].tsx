@@ -5,11 +5,13 @@ import { ArrowLeft, Briefcase, FileText, Mail, Maximize2, MessageCircle, Phone, 
 import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClaySurface, IconWell } from "@/components/clay/clay";
 import { Screen } from "@/components/clay/shell";
 import { GovernmentIdViewer } from "@/components/documents/GovernmentIdViewer";
-import type { Bill, Building, Flat, Tenant } from "@/data/types";
+import { InitialBaselineCard } from "@/components/tenant/InitialBaselineCard";
+import { BaselineFullScreenViewer } from "@/components/tenant/BaselineFullScreenViewer";
+import type { Bill, Building, ElectricityMeter, Flat, Tenant } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import * as db from "@/lib/db";
 import { createGovernmentIdSignedUrl, isPdfGovernmentId } from "@/lib/government-id";
-import { inr, monthShort } from "@/lib/format";
+import { formatDate, inr, monthShort } from "@/lib/format";
 import { initials } from "@/lib/theme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -28,6 +30,9 @@ export default function TenantDetail() {
   const [govtIdLoading, setGovtIdLoading] = useState(true);
   const [govtIdError, setGovtIdError] = useState<string | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
+  const [baselineReading, setBaselineReading] = useState<ElectricityMeter | null>(null);
+  const [baselineLoading, setBaselineLoading] = useState(true);
+  const [baselineFullScreenOpen, setBaselineFullScreenOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!tenantId) return;
@@ -60,6 +65,18 @@ export default function TenantDetail() {
       }
 
       setPayments(await db.billsOfTenant(t.id));
+
+      try {
+        const tenancy = await db.getActiveTenancyForTenant(t.id);
+        if (tenancy) {
+          const initial = await db.getInitialReadingForTenancy(tenancy.id);
+          setBaselineReading(initial);
+        }
+      } catch (e) {
+        if (__DEV__) console.warn(e);
+      } finally {
+        setBaselineLoading(false);
+      }
     } catch (e) {
       if (__DEV__) console.warn(e);
     } finally {
@@ -135,7 +152,7 @@ export default function TenantDetail() {
           <View style={{ flex: 1 }}>
             <ClayCard>
               <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, textTransform: "uppercase", color: colors.mutedForeground }}>Tenant since</Text>
-              <Text style={{ marginTop: 4, fontFamily: "Baloo2_800ExtraBold", fontSize: 20, color: colors.foreground }}>{monthShort(tenant.created_at)}</Text>
+              <Text style={{ marginTop: 4, fontFamily: "Baloo2_800ExtraBold", fontSize: 20, color: colors.foreground }}>{formatDate(tenant.created_at)}</Text>
             </ClayCard>
           </View>
         </View>
@@ -200,6 +217,11 @@ export default function TenantDetail() {
           )}
         </ClayCard>
 
+        <InitialBaselineCard
+          reading={baselineReading}
+          onPress={() => setBaselineFullScreenOpen(true)}
+        />
+
         <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Payment history</Text>
         {payments.map((p) => (
           <ClayCard key={p.id}>
@@ -231,6 +253,12 @@ export default function TenantDetail() {
         url={govtIdUrl}
         isPdf={isPdfGovernmentId(govtIdPath ?? "")}
         title={`${tenant.full_name} · ID`}
+      />
+      <BaselineFullScreenViewer
+        open={baselineFullScreenOpen}
+        onClose={() => setBaselineFullScreenOpen(false)}
+        photoUrl={baselineReading?.reading_photo_url ?? null}
+        reading={baselineReading}
       />
     </ScrollView>
   );

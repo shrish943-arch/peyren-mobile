@@ -23,6 +23,7 @@ import * as db from "@/lib/db";
 import { createGovernmentIdSignedUrl, isPdfGovernmentId } from "@/lib/government-id";
 import { inr } from "@/lib/format";
 import { initials } from "@/lib/theme";
+import { supabase } from "@/lib/supabase";
 
 export default function RequestsScreen() {
   const { colors } = useAppState();
@@ -37,10 +38,12 @@ export default function RequestsScreen() {
   const [assignFloorId, setAssignFloorId] = useState<string | null>(null);
   const [assignFlatId, setAssignFlatId] = useState<string | null>(null);
   const [assignRent, setAssignRent] = useState("");
+  const [moveInDate, setMoveInDate] = useState("");
   const [vacant, setVacant] = useState<Flat[]>([]);
   const [floors, setFloors] = useState<Floor[]>([]);
   const [duesByAuth, setDuesByAuth] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  const [approving, setApproving] = useState(false);
   const [govtIdUrl, setGovtIdUrl] = useState<string | null>(null);
   const [govtIdLoading, setGovtIdLoading] = useState(false);
   const [govtIdError, setGovtIdError] = useState<string | null>(null);
@@ -255,7 +258,17 @@ export default function RequestsScreen() {
                           return;
                         }
                         try {
-                          await db.approveMoveOut(r.id, tenant.id, tenant.flat_id);
+                          const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+                          if (!tenancy) {
+                            Alert.alert("No active tenancy", "Could not find an active tenancy for this tenant.");
+                            return;
+                          }
+                          const today = new Date().toISOString().slice(0, 10);
+                          const result = await supabase.rpc("owner_move_out_tenancy", {
+                            p_tenancy_id: tenancy.id,
+                            p_move_out_date: today,
+                          });
+                          if (result.error) throw result.error;
                           await load();
                         } catch (e) {
                           Alert.alert("Approve failed", e instanceof Error ? e.message : "Try again");
@@ -410,23 +423,38 @@ export default function RequestsScreen() {
                 onChangeText={setAssignRent}
               />
             ) : null}
+
+            {/* Step 4 — Move-in date */}
+            {assignFlatId ? (
+              <ClayInput
+                label="4 · Move-in date (YYYY-MM-DD)"
+                value={moveInDate}
+                onChangeText={setMoveInDate}
+              />
+            ) : null}
             <ClayButton
               variant="primary"
               size="lg"
-              disabled={!assignFlatId || Number(assignRent) <= 0}
+              disabled={!assignFlatId || Number(assignRent) <= 0 || !moveInDate || approving}
               onPress={async () => {
-                if (!assignFlatId) return;
+                if (!assignFlatId || !selected || !moveInDate) return;
+                setApproving(true);
                 try {
                   const rent = Number(assignRent);
-                  await db.approveJoinRequest(
-                    selected.id,
-                    assignFlatId,
-                    Number.isFinite(rent) && rent > 0 ? rent : undefined,
-                  );
+                  const result = await supabase.rpc("owner_approve_join_request", {
+                    p_join_request_id: selected.id,
+                    p_flat_id: assignFlatId,
+                    p_move_in_date: moveInDate,
+                  });
+                  if (result.error) throw result.error;
+                  // result.data contains tenant_id and tenancy_id
                   setSelected(null);
+                  setMoveInDate("");
                   await load();
                 } catch (e) {
                   Alert.alert("Approve failed", e instanceof Error ? e.message : "Try again");
+                } finally {
+                  setApproving(false);
                 }
               }}
             >

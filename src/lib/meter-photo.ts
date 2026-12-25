@@ -55,3 +55,12 @@ export async function discardMeterPhoto(path: string) {
   const { error } = await supabase.storage.from(BUCKET).remove([path]);
   if (error && __DEV__) console.warn("[meter-photo] rollback", error.message);
 }
+
+/** Create a short-lived signed URL for a private meter photo (never expose public URLs). */
+export async function createMeterPhotoSignedUrl(path: string) {
+  if (!path.trim()) throw new Error("No meter photo path provided.");
+  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, 3600);
+  if (error) throw new Error(`Could not load the meter photo: ${error.message}`);
+  if (!data?.signedUrl) throw new Error("Could not load the meter photo. Please try again.");
+  return data.signedUrl;
+}

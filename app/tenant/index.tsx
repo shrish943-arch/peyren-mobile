@@ -34,8 +34,9 @@ export default function TenantHome() {
     }
     if (!isRefresh) setLoadingBills(true);
     try {
+      const tenancy = await db.getActiveTenancyForTenant(tenant.id);
       const [mine, pendingMove] = await Promise.all([
-        db.billsOfTenant(tenant.id),
+        tenancy ? db.getTenancyBills(tenancy.id) : [],
         db.pendingMoveOutForAuth(user.id),
       ]);
       setBills(mine);

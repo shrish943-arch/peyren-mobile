@@ -35,11 +35,12 @@ export function TenantFlowGate({ children }: { children: React.ReactNode }) {
         "Tenant setup",
       );
       setPending(Boolean(join));
-      const flatId = tenant?.flat_id ?? null;
-      setHasFlat(Boolean(flatId));
-      if (flatId) {
+      const tenancy = tenant ? await db.getActiveTenancyForTenant(tenant.id) : null;
+      const tenancyId = tenancy?.id ?? null;
+      setHasFlat(Boolean(tenancyId));
+      if (tenancyId) {
         const [any, initial] = await withTimeout(
-          Promise.all([db.hasAnyReadingForFlat(flatId, user.id), db.hasInitialReading(flatId)]),
+          Promise.all([db.hasAnyReadingForTenancy(tenancyId), db.hasInitialReadingForTenancy(tenancyId)]),
           12000,
           "Meter history",
         );

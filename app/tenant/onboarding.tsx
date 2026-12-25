@@ -13,6 +13,7 @@ import * as db from "@/lib/db";
 import { useTenantSelf } from "@/lib/flow-gates";
 import { inr } from "@/lib/format";
 import { discardMeterPhoto, uploadMeterPhoto } from "@/lib/meter-photo";
+import { supabase } from "@/lib/supabase";
 
 type Step = "welcome" | "reading" | "success";
 
@@ -65,12 +66,28 @@ export default function OnboardingScreen() {
     try {
       const photoPath = await uploadMeterPhoto(photo, flat.id, "initial");
       try {
-        await db.submitInitialReading({
-          flatId: flat.id,
-          submittedBy: user.id,
-          readingValue,
-          photoUrl: photoPath,
+        const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+        if (!tenancy) {
+          await discardMeterPhoto(photoPath);
+          Alert.alert("No active tenancy", "Could not find an active tenancy for this tenant.");
+          return;
+        }
+        // Do not submit a second initial reading if one already exists.
+        const existing = await db.hasInitialReadingForTenancy(tenancy.id);
+        if (existing) {
+          await discardMeterPhoto(photoPath);
+          Alert.alert("Already submitted", "An initial reading already exists for this tenancy.");
+          return;
+        }
+        const result = await supabase.rpc("submit_initial_reading_for_tenancy", {
+          p_tenancy_id: tenancy.id,
+          p_reading_value: readingValue,
+          p_photo_path: photoPath,
         });
+        if (result.error) {
+          await discardMeterPhoto(photoPath);
+          throw result.error;
+        }
         setStep("success");
       } catch (error) {
         await discardMeterPhoto(photoPath);

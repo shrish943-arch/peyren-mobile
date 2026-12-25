@@ -85,6 +85,37 @@ export interface Tenant {
   created_at: string;
 }
 
+export interface Tenancy {
+  id: string;
+  tenant_id: string;
+  flat_id: string;
+  move_in_date: string | null;
+  move_out_date: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OwnerApproveJoinRequestResult {
+  tenant_id: string;
+  tenancy_id: string;
+}
+
+export interface OwnerMoveOutTenancyResult {
+  tenancy_id: string;
+}
+
+export interface SubmitInitialReadingResult {
+  reading_id: string;
+  tenancy_id: string;
+}
+
+export interface SubmitMonthlyReadingResult {
+  reading_id: string;
+  tenancy_id: string;
+  month: string;
+}
+
 export interface JoinRequest {
   id: string;
   tenant_auth_id: string;
@@ -278,6 +309,12 @@ export type Database = {
         Row: Tenant;
         Insert: Omit<Tenant, "id" | "created_at"> & { id?: string; created_at?: string };
         Update: Partial<Omit<Tenant, "id" | "created_at">>;
+        Relationships: Rel[];
+      };
+      tenancies: {
+        Row: Tenancy;
+        Insert: Omit<Tenancy, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string; updated_at?: string };
+        Update: Partial<Omit<Tenancy, "id" | "created_at" | "updated_at">>;
         Relationships: Rel[];
       };
       join_requests: {
