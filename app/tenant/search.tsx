@@ -5,8 +5,7 @@ import { Building2, FileText, MapPin, Search, Upload } from "lucide-react-native
 import type { DocumentPickerAsset } from "expo-document-picker";
 import { BtnLabel, ClayButton, ClayCard, ClayInput, ClaySurface, ScreenTitle } from "@/components/clay/clay";
 import { Screen, TopBar } from "@/components/clay/shell";
-import type { Building } from "@/data/types";
-import { formatBuildingAddressInline } from "@/lib/address-utils";
+import type { BuildingSearchResult } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import * as db from "@/lib/db";
@@ -25,10 +24,10 @@ export default function SearchScreen() {
   const { user, profile } = useAuth();
   const [query, setQuery] = useState("");
   const [hasSearched, setHasSearched] = useState(false);
-  const [results, setResults] = useState<Building[]>([]);
+  const [results, setResults] = useState<BuildingSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [selected, setSelected] = useState<Building | null>(null);
+  const [selected, setSelected] = useState<BuildingSearchResult | null>(null);
   const [idDocument, setIdDocument] = useState<DocumentPickerAsset | null>(null);
   const [pickingId, setPickingId] = useState(false);
   const [form, setForm] = useState({
@@ -159,10 +158,10 @@ export default function SearchScreen() {
                       {b.name}
                     </Text>
                     <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: active ? colors.primaryForeground : colors.mutedForeground, opacity: 0.9 }}>
-                      {formatBuildingAddressInline(b)}
+                      {b.city}
                     </Text>
                     <Text style={{ marginTop: 4, fontFamily: "Nunito_800ExtraBold", fontSize: 12, color: active ? colors.primaryForeground : colors.primary }}>
-                      Code {b.building_code} · ₹{b.rate_per_unit}/unit
+                      Code {b.building_code}
                     </Text>
                   </View>
                 </View>

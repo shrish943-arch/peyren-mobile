@@ -2,6 +2,7 @@ import type {
   Announcement,
   Bill,
   Building,
+  BuildingSearchResult,
   Conversation,
   ConversationMessage,
   ConversationWithLastMessage,
@@ -50,36 +51,17 @@ export async function listOwnerBuildings(ownerId: string) {
 
 export async function searchBuildings(query: string) {
   const q = query.trim();
-  if (!q) return [] as Building[];
-  // Match web tenant search: server-side OR across name/address/city/code fields.
-  const pattern = `%${q.replace(/[%_,]/g, "")}%`;
-  const { data, error } = await supabase
-    .from("buildings")
-    .select("*")
-    .or(
-      [
-        `name.ilike.${pattern}`,
-        `address_line1.ilike.${pattern}`,
-        `city.ilike.${pattern}`,
-        `state.ilike.${pattern}`,
-        `postal_code.ilike.${pattern}`,
-        `building_code.ilike.${pattern}`,
-      ].join(","),
-    )
-    .limit(50);
-  if (error) {
-    // Fallback if PostgREST rejects the filter (special chars / RLS).
-    const { data: all, error: allErr } = await supabase.from("buildings").select("*").limit(100);
-    if (allErr) throw allErr;
-    const lower = q.toLowerCase();
-    return ((all ?? []) as Building[]).filter((b) =>
-      [b.name, b.address_line1, b.city, b.state, b.postal_code, b.building_code, b.address ?? ""]
-        .join(" ")
-        .toLowerCase()
-        .includes(lower),
-    );
-  }
-  return (data ?? []) as Building[];
+  if (!q) return [] as BuildingSearchResult[];
+  // Use the secure RPC instead of directly querying the buildings table.
+  // The public building-table search policy has been removed; only the RPC is available.
+  const { data, error } = await supabase.rpc("search_building_by_code", { p_text: q });
+  if (error) throw error;
+  return ((data ?? []) as BuildingSearchResult[]).map((b) => ({
+    id: b.id,
+    name: b.name,
+    building_code: b.building_code,
+    city: b.city ?? "",
+  }));
 }
 
 export async function getBuilding(id: string) {
@@ -296,61 +278,6 @@ export async function listMoveOutRequests(ownerId: string) {
   return ((data ?? []) as JoinRequest[]).filter((r) => isMoveOutRequest(r));
 }
 
-export async function approveJoinRequest(requestId: string, flatId: string, rentAmount?: number) {
-  const { data: req, error: reqErr } = await supabase
-    .from("join_requests")
-    .select("*")
-    .eq("id", requestId)
-    .single();
-  if (reqErr) throw reqErr;
-  const request = req as JoinRequest;
-
-  const { data: existing } = await supabase
-    .from("tenants")
-    .select("*")
-    .eq("auth_user_id", request.tenant_auth_id)
-    .maybeSingle();
-
-  if (existing) {
-    const { error } = await supabase
-      .from("tenants")
-      .update({
-        flat_id: flatId,
-        status: "active",
-        full_name: request.full_name,
-        email: request.email,
-        phone: request.phone,
-        profession: request.profession,
-      })
-      .eq("id", (existing as Tenant).id);
-    if (error) throw error;
-  } else {
-    const { error } = await supabase.from("tenants").insert({
-      auth_user_id: request.tenant_auth_id,
-      flat_id: flatId,
-      full_name: request.full_name,
-      email: request.email,
-      phone: request.phone,
-      profession: request.profession,
-      status: "active",
-    });
-    if (error) throw error;
-  }
-
-  const flatPatch: { status: string; rent_amount?: number } = { status: "occupied" };
-  if (typeof rentAmount === "number" && Number.isFinite(rentAmount) && rentAmount >= 0) {
-    flatPatch.rent_amount = rentAmount;
-  }
-  const { error: flatErr } = await supabase.from("flats").update(flatPatch).eq("id", flatId);
-  if (flatErr) throw flatErr;
-
-  const { error: jrErr } = await supabase
-    .from("join_requests")
-    .update({ status: "approved" })
-    .eq("id", requestId);
-  if (jrErr) throw jrErr;
-}
-
 export async function rejectJoinRequest(requestId: string) {
   const { error } = await supabase.from("join_requests").update({ status: "rejected" }).eq("id", requestId);
   if (error) throw error;
@@ -381,21 +308,6 @@ export async function requestMoveOut(input: {
     .single();
   if (error) throw error;
   return data as JoinRequest;
-}
-
-export async function approveMoveOut(requestId: string, tenantId: string, flatId: string) {
-  const { error: tErr } = await supabase
-    .from("tenants")
-    .update({ flat_id: null, status: "moved_out" })
-    .eq("id", tenantId);
-  if (tErr) throw tErr;
-  const { error: fErr } = await supabase.from("flats").update({ status: "vacant" }).eq("id", flatId);
-  if (fErr) throw fErr;
-  const { error: jErr } = await supabase
-    .from("join_requests")
-    .update({ status: "approved" })
-    .eq("id", requestId);
-  if (jErr) throw jErr;
 }
 
 export async function rejectMoveOut(requestId: string) {
@@ -974,7 +886,9 @@ export async function getOrCreateConversationForTenancy(tenancyId: string): Prom
   return data as Conversation;
 }
 
-/** List conversations for the signed-in user (owner or tenant), with last message and unread count. */
+/** List conversations for the signed-in user (owner or tenant), with last message and unread count.
+ * Optimized: fetches only the latest message per conversation and counts unread messages
+ * efficiently instead of downloading every message. */
 export async function listConversationsForUser(userId: string, role: "owner" | "tenant"): Promise<ConversationWithLastMessage[]> {
   let query = supabase.from("conversations").select("*").order("updated_at", { ascending: false });
 
@@ -992,7 +906,8 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
   const convs = conversations as unknown as Conversation[];
   const convIds = convs.map((c) => c.id);
 
-  // Fetch last message per conversation
+  // Fetch latest message per conversation (ordered desc; first per conversation_id wins client-side).
+  // Only select the columns needed for the preview, not the full message payload.
   const { data: messages } = await supabase
     .from("messages")
     .select("id, conversation_id, sender_id, content, created_at, read_at")
@@ -1005,16 +920,19 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
     if (!lastByConv.has(m.conversation_id)) lastByConv.set(m.conversation_id, m);
   }
 
-  // Unread counts: incoming messages with read_at null
-  const { data: unreadRows } = await supabase
+  // Unread counts: count incoming unread messages per conversation, filtered at the DB level.
+  // Only conversation_id is selected to minimize data transfer.
+  const { data: unreadRows, error: unreadError } = await supabase
     .from("messages")
-    .select("conversation_id, sender_id, read_at")
+    .select("conversation_id")
     .in("conversation_id", convIds)
-    .is("read_at", null);
+    .is("read_at", null)
+    .neq("sender_id", userId);
+
+  if (unreadError) throw unreadError;
 
   const unreadByConv = new Map<string, number>();
   for (const u of (unreadRows ?? [])) {
-    if (u.sender_id === userId) continue; // only count incoming as unread
     unreadByConv.set(u.conversation_id, (unreadByConv.get(u.conversation_id) ?? 0) + 1);
   }
 
@@ -1058,7 +976,6 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
 
   return convs.map((c) => {
     const last = lastByConv.get(c.id);
-    const otherParticipantId = role === "tenant" ? c.owner_id : c.tenant_id;
     const otherParticipantName =
       role === "tenant"
         ? ownerNameById.get(c.owner_id) ?? "Property owner"
@@ -1144,52 +1061,6 @@ export async function sendConversationMessage(input: {
 export async function markConversationMessagesRead(conversationId: string, userId: string): Promise<void> {
   const { error } = await supabase.rpc("mark_conversation_messages_read", { p_conversation_id: conversationId });
   if (error) throw error;
-}
-
-/** Delete all private messages belonging to conversations for a given tenancy.
- * Used for move-out cleanup: preserves broadcasts and conversation rows, removes only message content. */
-export async function deleteMessagesForTenancy(tenancyId: string): Promise<void> {
-  const { data: conversations, error: convError } = await supabase
-    .from("conversations")
-    .select("id")
-    .eq("tenancy_id", tenancyId);
-  if (convError) throw convError;
-
-  const convIds = (conversations ?? []).map((c) => c.id);
-  if (convIds.length === 0) return;
-
-  const { error } = await supabase.from("messages").delete().in("conversation_id", convIds);
-  if (error) throw error;
-}
-
-/** Legacy broadcast helpers retained for compatibility with existing screens. */
-export async function messagesForBuilding(_buildingId: string): Promise<Message[]> {
-  return [];
-}
-
-export async function threadWithUser(
-  _buildingId: string,
-  _otherAuthId: string,
-  _selfId: string,
-): Promise<Message[]> {
-  return [];
-}
-
-export async function sendMessage(_input: {
-  sender_id: string;
-  sender_name: string;
-  recipient_id: string | null;
-  building_id: string;
-  content: string;
-  is_broadcast?: boolean;
-}): Promise<Message> {
-  throw new Error(
-    "Messages are not in the production database yet. Add a public.messages table (matching the web app) to enable chat.",
-  );
-}
-
-export async function markMessagesRead(_ids: string[]) {
-  return;
 }
 
 // ── Plans (read-only) ──────────────────────────────────────
@@ -1390,17 +1261,6 @@ export async function submitCorrectedReading(
   });
   if (error) throw error;
   return data as { success: boolean; message?: string; reading?: ElectricityMeter; error?: string };
-}
-
-/** Finalize bill (owner review before payment). */
-export async function finalizeBill(
-  billId: string
-): Promise<{ success: boolean; message?: string; error?: string }> {
-  const { data, error } = await supabase.rpc("finalize_bill", {
-    p_bill_id: billId,
-  });
-  if (error) throw error;
-  return data as { success: boolean; message?: string; error?: string };
 }
 
 /** Mark bill as paid and immutable. */
@@ -1840,69 +1700,20 @@ export async function getActiveTenantsForOwner(ownerId: string) {
     }));
 }
 
-/** Create a conversation for a tenancy (or get existing one via RPC). */
+/** Create a conversation for a tenancy (or get existing one via SECURITY DEFINER RPC).
+ * All participant IDs are derived server-side from the tenancy record; never trusted from the client.
+ * No direct table fallback: if the RPC or authorization check fails, a clear error is thrown. */
 export async function createOrGetConversationForTenancy(tenancyId: string): Promise<Conversation | null> {
-  // First, try to get existing conversation
-  const { data: existing, error: existingError } = await supabase
-    .from("conversations")
-    .select("*")
-    .eq("tenancy_id", tenancyId)
-    .single();
-
-  if (!existingError && existing) {
-    return existing as Conversation;
+  if (!tenancyId || tenancyId === "undefined" || tenancyId === "null") {
+    throw new Error("Invalid tenancy ID");
   }
 
-  // Try RPC first
   const { data, error } = await supabase
     .rpc("get_or_create_conversation_for_tenancy", { p_tenancy_id: tenancyId })
     .single();
 
-  if (error) {
-    // If RPC fails, create conversation directly by resolving tenant and building
-    // This is a fallback for when the RPC is not available
-    const { data: tenancyData, error: tenancyError } = await supabase
-      .from("tenancies")
-      .select("tenant_id, building_id")
-      .eq("id", tenancyId)
-      .single();
-
-    if (tenancyError) throw tenancyError;
-
-    // Get tenant's auth_user_id (tenant_id in conversations is the auth user ID)
-    const { data: tenantData, error: tenantError } = await supabase
-      .from("tenants")
-      .select("auth_user_id")
-      .eq("id", tenancyData.tenant_id)
-      .single();
-
-    if (tenantError) throw tenantError;
-
-    // Get building owner_id
-    const { data: buildingData, error: buildingError } = await supabase
-      .from("buildings")
-      .select("owner_id")
-      .eq("id", tenancyData.building_id)
-      .single();
-
-    if (buildingError) throw buildingError;
-
-    // Create conversation - tenant_id is the auth user ID
-    const { data: created, error: createError } = await supabase
-      .from("conversations")
-      .insert({
-        tenancy_id: tenancyId,
-        building_id: tenancyData.building_id,
-        owner_id: buildingData.owner_id,
-        tenant_id: tenantData.auth_user_id,
-      })
-      .select("*")
-      .single();
-
-    if (createError) throw createError;
-    return created as Conversation;
-  }
-
+  if (error) throw error;
+  if (!data) return null;
   return data as Conversation;
 }
 

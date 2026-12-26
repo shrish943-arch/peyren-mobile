@@ -58,7 +58,6 @@ export function TopBar({ title, subtitle }: { title: string; subtitle?: string }
             <IconWell>
               <Bell size={18} color={colors.mutedForeground} />
             </IconWell>
-            <View style={[styles.dot, { backgroundColor: colors.primary }]} />
           </View>
         </Pressable>
       </View>
@@ -144,14 +143,6 @@ const styles = StyleSheet.create({
   title: {
     fontFamily: "Baloo2_800ExtraBold",
     fontSize: 18,
-  },
-  dot: {
-    position: "absolute",
-    right: 8,
-    top: 8,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
   },
   screen: {
     paddingHorizontal: 20,

@@ -57,6 +57,14 @@ export interface Building {
   created_at: string;
 }
 
+/** Limited fields returned by the secure search_building_by_code RPC. */
+export interface BuildingSearchResult {
+  id: string;
+  name: string;
+  building_code: string;
+  city: string;
+}
+
 export interface Floor {
   id: string;
   building_id: string;
