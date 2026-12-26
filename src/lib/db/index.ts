@@ -1453,12 +1453,21 @@ export async function createAnnouncement(input: {
 
 // ── Disputes ───────────────────────────────────────────────
 
-/** List disputes for the signed-in user (owner or tenant), with last message and unread count. */
+/** List disputes for the signed-in user (owner or tenant), with last message and unread count.
+ * For tenants, userId is the auth user ID; we resolve the tenant record ID via tenants.auth_user_id.
+ * For owners, userId is the auth user ID and we filter by owner_id directly. */
 export async function listDisputesForUser(userId: string, role: "owner" | "tenant"): Promise<DisputeWithLastMessage[]> {
   let query = supabase.from("disputes").select("*").order("updated_at", { ascending: false });
 
   if (role === "tenant") {
-    query = query.eq("tenant_id", userId);
+    // Resolve the tenant record ID from auth_user_id
+    const { data: tenantRow } = await supabase
+      .from("tenants")
+      .select("id")
+      .eq("auth_user_id", userId)
+      .maybeSingle();
+    if (!tenantRow) return [];
+    query = query.eq("tenant_id", (tenantRow as { id: string }).id);
   } else {
     query = query.eq("owner_id", userId);
   }
@@ -1501,10 +1510,10 @@ export async function listDisputesForUser(userId: string, role: "owner" | "tenan
   const ownerIds = [...new Set(ds.map((d) => d.owner_id))];
   const buildingIds = [...new Set(ds.map((d) => d.building_id))];
 
-  const { data: tenantRows } = await supabase.from("tenants").select("id, auth_user_id, full_name").in("auth_user_id", tenantIds);
-  const tenantByAuthId = new Map<string, string>();
+  const { data: tenantRows } = await supabase.from("tenants").select("id, auth_user_id, full_name").in("id", tenantIds);
+  const tenantById = new Map<string, string>();
   for (const t of (tenantRows ?? [])) {
-    tenantByAuthId.set((t as { auth_user_id: string; full_name: string }).auth_user_id, (t as { full_name: string }).full_name);
+    tenantById.set((t as { id: string; full_name: string }).id, (t as { full_name: string }).full_name);
   }
 
   const { data: ownerProfileRows } = await supabase.from("user_profiles").select("id, full_name").in("id", ownerIds);
@@ -1538,11 +1547,11 @@ export async function listDisputesForUser(userId: string, role: "owner" | "tenan
     const otherParticipantName =
       role === "tenant"
         ? ownerNameById.get(d.owner_id) ?? "Property owner"
-        : tenantByAuthId.get(d.tenant_id) ?? "Tenant";
+        : tenantById.get(d.tenant_id) ?? "Tenant";
     const lastMessage = last
       ? {
           ...last,
-          sender_name: last.sender_id === d.owner_id ? (ownerNameById.get(d.owner_id) ?? "") : (tenantByAuthId.get(d.tenant_id) ?? ""),
+          sender_name: last.sender_id === d.owner_id ? (ownerNameById.get(d.owner_id) ?? "") : (tenantById.get(d.tenant_id) ?? ""),
           is_read: !!last.read_at,
         }
       : null;
@@ -1610,9 +1619,9 @@ export async function sendDisputeMessage(input: {
   } as DisputeMessageUI;
 }
 
-/** Mark incoming dispute messages as read. */
+/** Mark incoming dispute messages as read via a dedicated SECURITY DEFINER RPC. */
 export async function markDisputeMessagesRead(disputeId: string, userId: string): Promise<void> {
-  const { error } = await supabase.rpc("mark_conversation_messages_read", { p_conversation_id: disputeId });
+  const { error } = await supabase.rpc("mark_dispute_messages_read", { p_dispute_id: disputeId });
   if (error) throw error;
 }
 
@@ -1645,12 +1654,12 @@ export async function createDispute(input: {
 
 // ── Help Sessions ──────────────────────────────────────────
 
-/** Get the active help session for a tenant in a building, if any. */
-export async function getActiveHelpSession(tenantId: string, buildingId: string): Promise<HelpSession | null> {
+/** Get the active help session for a user in a building, if any. */
+export async function getActiveHelpSession(userId: string, buildingId: string): Promise<HelpSession | null> {
   const { data, error } = await supabase
     .from("help_sessions")
     .select("*")
-    .eq("tenant_id", tenantId)
+    .eq("user_id", userId)
     .eq("building_id", buildingId)
     .eq("status", "active")
     .maybeSingle();
@@ -1658,15 +1667,13 @@ export async function getActiveHelpSession(tenantId: string, buildingId: string)
   return (data ?? null) as HelpSession | null;
 }
 
-/** List help sessions for the signed-in user (owner or tenant), with last message and unread count. */
+/** List help sessions for the signed-in user (user <-> Peyren Support model), with last message and unread count.
+ * userId is the auth user ID; we filter help_sessions.user_id directly. */
 export async function listHelpSessionsForUser(userId: string, role: "owner" | "tenant"): Promise<HelpSessionWithLastMessage[]> {
   let query = supabase.from("help_sessions").select("*").order("updated_at", { ascending: false });
 
-  if (role === "tenant") {
-    query = query.eq("tenant_id", userId);
-  } else {
-    query = query.eq("owner_id", userId);
-  }
+  // Help sessions are per-user (auth user ID), not per-tenant-record
+  query = query.eq("user_id", userId);
 
   const { data: sessions, error } = await query;
   if (error) throw error;
@@ -1701,37 +1708,20 @@ export async function listHelpSessionsForUser(userId: string, role: "owner" | "t
     unreadBySession.set(u.session_id, (unreadBySession.get(u.session_id) ?? 0) + 1);
   }
 
-  // Resolve participant names, building names, flat numbers
-  const tenantIds = [...new Set(ss.map((s) => s.tenant_id))];
-  const ownerIds = [...new Set(ss.map((s) => s.owner_id))];
+  // Resolve building names
   const buildingIds = [...new Set(ss.map((s) => s.building_id))];
-
-  const { data: tenantRows } = await supabase.from("tenants").select("id, auth_user_id, full_name").in("auth_user_id", tenantIds);
-  const tenantByAuthId = new Map<string, string>();
-  for (const t of (tenantRows ?? [])) {
-    tenantByAuthId.set((t as { auth_user_id: string; full_name: string }).auth_user_id, (t as { full_name: string }).full_name);
-  }
-
-  const { data: ownerProfileRows } = await supabase.from("user_profiles").select("id, full_name").in("id", ownerIds);
-  const ownerNameById = new Map<string, string>();
-  for (const p of (ownerProfileRows ?? [])) {
-    ownerNameById.set((p as { id: string; full_name: string }).id, (p as { full_name: string }).full_name);
-  }
-
   const { data: buildingRows } = await supabase.from("buildings").select("id, name").in("id", buildingIds);
   const buildingById = new Map<string, string>();
   for (const b of (buildingRows ?? [])) {
     buildingById.set((b as { id: string; name: string }).id, (b as { name: string }).name);
   }
 
-  const tenancyIds = [...new Set(ss.map((s) => s.tenant_id + "|" + s.building_id))];
-  // Resolve flat via tenancy linking tenant to building
+  // Resolve flat via active tenancy linking user to building
   const tenancyLookup = await Promise.all(
     ss.map((s) =>
       supabase
         .from("tenancies")
         .select("id, flat_id")
-        .eq("tenant_id", s.tenant_id)
         .eq("building_id", s.building_id)
         .eq("status", "active")
         .is("move_out_date", null)
@@ -1752,15 +1742,11 @@ export async function listHelpSessionsForUser(userId: string, role: "owner" | "t
 
   return ss.map((s) => {
     const last = lastBySession.get(s.id);
-    const otherParticipantId = role === "tenant" ? s.owner_id : s.tenant_id;
-    const otherParticipantName =
-      role === "tenant"
-        ? ownerNameById.get(s.owner_id) ?? "Property owner"
-        : tenantByAuthId.get(s.tenant_id) ?? "Tenant";
+    const otherParticipantName = "Peyren Support";
     const lastMessage = last
       ? {
           ...last,
-          sender_name: last.sender_id === s.owner_id ? (ownerNameById.get(s.owner_id) ?? "") : (tenantByAuthId.get(s.tenant_id) ?? ""),
+          sender_name: last.sender_id === s.user_id ? "You" : "Peyren Support",
           is_read: !!last.read_at,
         }
       : null;
@@ -1776,18 +1762,16 @@ export async function listHelpSessionsForUser(userId: string, role: "owner" | "t
   });
 }
 
-/** Create a new help session. */
+/** Create a new help session (user <-> Peyren Support model). */
 export async function createHelpSession(input: {
   buildingId: string;
-  ownerId: string;
-  tenantId: string;
+  userId: string;
 }): Promise<HelpSession> {
   const { data, error } = await supabase
     .from("help_sessions")
     .insert({
       building_id: input.buildingId,
-      owner_id: input.ownerId,
-      tenant_id: input.tenantId,
+      user_id: input.userId,
     })
     .select("*")
     .single();

@@ -227,12 +227,12 @@ export interface DisputeMessageUI extends DisputeMessage {
   is_read: boolean;
 }
 
-/** Help session (temporary support session). */
+/** Help session (temporary support session between a user and Peyren Support). */
 export interface HelpSession {
   id: string;
   building_id: string;
-  owner_id: string;
-  tenant_id: string;
+  user_id: string;
+  support_user_id: string;
   status: string;
   ended_at: string | null;
   ended_by: string | null;

@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { ChevronRight, MessageCircle, Send, Headphones } from "lucide-react-native";
+import { ChevronRight, MessageCircle, Send, Headphones, Plus } from "lucide-react-native";
 import { ClayBadge, ClayCard, ClaySurface, ScreenTitle, EmptyState } from "@/components/clay/clay";
 import { Screen, TopBar } from "@/components/clay/shell";
 import type { Announcement, DisputeWithLastMessage, HelpSessionWithLastMessage } from "@/data/types";
@@ -33,14 +33,20 @@ export default function OwnerMessagesScreen() {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [selectedBuilding, setSelectedBuilding] = useState<string | null>(null);
   const [buildings, setBuildings] = useState<{ id: string; name: string }[]>([]);
+  const [showBuildingPicker, setShowBuildingPicker] = useState(false);
   const [announceDraft, setAnnounceDraft] = useState("");
   const [announceSending, setAnnounceSending] = useState(false);
 
   // Disputes state
   const [disputes, setDisputes] = useState<DisputeWithLastMessage[]>([]);
+  const [tenancies, setTenancies] = useState<{ id: string; building_id: string; tenant_id: string }[]>([]);
+  const [tenantsForDispute, setTenantsForDispute] = useState<{ id: string; full_name: string; flat_id: string | null }[]>([]);
+  const [selectedDisputeTenant, setSelectedDisputeTenant] = useState<string | null>(null);
   const [disputeOpen, setDisputeOpen] = useState<DisputeWithLastMessage | null>(null);
   const [disputeDraft, setDisputeDraft] = useState("");
   const [disputeSending, setDisputeSending] = useState(false);
+  const [startDisputeOpen, setStartDisputeOpen] = useState(false);
+  const [startDisputeTitle, setStartDisputeTitle] = useState("");
 
   // Help state
   const [helpSessions, setHelpSessions] = useState<HelpSessionWithLastMessage[]>([]);
@@ -56,11 +62,18 @@ export default function OwnerMessagesScreen() {
     setLoading(true);
     try {
       await Promise.all([loadAnnouncements(), loadDisputes(), loadHelpSessions()]);
+      // Load active tenancies for dispute creation context
+      if (role === "owner") {
+        const ts = await db.getActiveTenanciesForOwner(user.id);
+        setTenancies(ts.map((t) => ({ id: t.id, building_id: t.building_id, tenant_id: t.tenant_id })));
+        const tenants = await db.listTenantsForOwner(user.id);
+        setTenantsForDispute(tenants.map((t) => ({ id: t.id, full_name: t.full_name, flat_id: t.flat_id })));
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user]);
+  }, [user, role]);
 
   const loadAnnouncements = useCallback(async () => {
     if (!user || !selectedBuilding) {
@@ -148,7 +161,7 @@ export default function OwnerMessagesScreen() {
         <View style={{ flexDirection: "row", gap: 10, marginBottom: 16, alignItems: "center" }}>
           <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 16, color: colors.foreground }}>Announcements</Text>
           {buildings.length > 1 && (
-            <Pressable onPress={() => {}} style={{ flex: 1 }}>
+            <Pressable onPress={() => setShowBuildingPicker(true)} style={{ flex: 1 }}>
               <ClaySurface surface="inset" radius={12} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8, width: "100%" }}>
                 <Text style={{ fontFamily: "Nunito_500Medium", color: colors.foreground }}>{selectedBuilding ? buildings.find((b) => b.id === selectedBuilding)?.name ?? "Select building" : "Select building"}</Text>
                 <ChevronRight size={16} color={colors.mutedForeground} />
@@ -240,12 +253,61 @@ export default function OwnerMessagesScreen() {
     }
   };
 
+  const handleStartDispute = async () => {
+    if (!user || !startDisputeTitle.trim() || disputeSending) return;
+    if (!selectedDisputeTenant) {
+      Alert.alert("Start Dispute", "Please select a tenant.");
+      return;
+    }
+    const t = tenancies.find((x) => x.tenant_id === selectedDisputeTenant);
+    if (!t) {
+      Alert.alert("Start Dispute", "No active tenancy found for the selected tenant.");
+      return;
+    }
+    setStartDisputeOpen(false);
+    setStartDisputeTitle("");
+    setSelectedDisputeTenant(null);
+    setDisputeSending(true);
+    try {
+      const created = await db.createDispute({
+        tenancyId: t.id,
+        buildingId: t.building_id,
+        ownerId: user.id,
+        tenantId: t.tenant_id,
+        title: startDisputeTitle.trim(),
+      });
+      const tenantRow = tenantsForDispute.find((x) => x.id === t.tenant_id);
+      setDisputeOpen({
+        ...created,
+        other_participant_name: tenantRow?.full_name ?? "Tenant",
+        building_name: "",
+        flat_number: null,
+        last_message: null,
+        last_message_at: null,
+        unread_count: 0,
+      } as DisputeWithLastMessage);
+      await loadDisputes();
+    } catch (e) {
+      Alert.alert("Dispute", "Failed to start dispute.");
+    } finally {
+      setDisputeSending(false);
+    }
+  };
+
   // ============ DISPUTES SECTION ============
   const renderDisputes = () => {
     return (
       <View style={{ paddingHorizontal: 20, paddingBottom: 100 }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 16, color: colors.foreground }}>Disputes</Text>
+          {tenancies.length > 0 && (
+            <Pressable onPress={() => setStartDisputeOpen(true)}>
+              <ClaySurface surface="primary" radius={12} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 6 }}>
+                <Plus size={16} color={colors.primaryForeground} />
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.primaryForeground, fontSize: 12 }}>Start Dispute</Text>
+              </ClaySurface>
+            </Pressable>
+          )}
         </View>
 
         <FlatList
@@ -347,7 +409,7 @@ export default function OwnerMessagesScreen() {
               <EmptyState
                 icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Headphones size={24} color={colors.mutedForeground} /></ClaySurface>}
                 title="No help sessions yet"
-                body="Start a help session with your property owner."
+                body="Start a help session with Peyren Support."
               />
             </View>
           }
@@ -367,6 +429,32 @@ export default function OwnerMessagesScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       {renderSectionHeader()}
+
+      {/* Building picker modal */}
+      {showBuildingPicker && buildings.length > 1 && (
+        <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.4)", zIndex: 1000 }}>
+          <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, backgroundColor: colors.card, padding: 20, borderTopLeftRadius: 20, borderTopRightRadius: 20 }}>
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 16, color: colors.foreground, marginBottom: 12 }}>Select Building</Text>
+            {buildings.map((b) => (
+              <Pressable
+                key={b.id}
+                onPress={() => {
+                  setSelectedBuilding(b.id);
+                  setShowBuildingPicker(false);
+                }}
+                style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: colors.border }}
+              >
+                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 15, color: colors.foreground }}>{b.name}</Text>
+                {selectedBuilding === b.id && <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 12, color: colors.primary }}>Selected</Text>}
+              </Pressable>
+            ))}
+            <Pressable onPress={() => setShowBuildingPicker(false)} style={{ marginTop: 16, alignItems: "center" }}>
+              <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: colors.mutedForeground }}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
       {section === "announcements" && renderAnnouncements()}
       {section === "disputes" && renderDisputes()}
       {section === "help" && renderHelp()}
@@ -386,6 +474,56 @@ export default function OwnerMessagesScreen() {
           ending={helpEnding}
           setEnding={setHelpEnding}
         />
+      )}
+
+      {/* Start Dispute form */}
+      {startDisputeOpen && (
+        <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.4)", zIndex: 1000 }}>
+          <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, backgroundColor: colors.card, padding: 20, borderTopLeftRadius: 20, borderTopRightRadius: 20 }}>
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 16, color: colors.foreground, marginBottom: 12 }}>Start Dispute</Text>
+            <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.mutedForeground, marginBottom: 8 }}>Select Tenant</Text>
+            {tenantsForDispute.length === 0 ? (
+              <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.mutedForeground, marginBottom: 12 }}>No tenants available</Text>
+            ) : (
+              tenantsForDispute.map((t) => (
+                <Pressable
+                  key={t.id}
+                  onPress={() => setSelectedDisputeTenant(t.id)}
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    paddingVertical: 12,
+                    borderBottomWidth: 1,
+                    borderBottomColor: colors.border,
+                  }}
+                >
+                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: colors.foreground }}>{t.full_name}</Text>
+                  {selectedDisputeTenant === t.id && <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 12, color: colors.primary }}>Selected</Text>}
+                </Pressable>
+              ))
+            )}
+            <TextInput
+              value={startDisputeTitle}
+              onChangeText={setStartDisputeTitle}
+              placeholder="Dispute title"
+              placeholderTextColor={colors.mutedForeground}
+              style={{ fontFamily: "Nunito_500Medium", fontSize: 15, color: colors.foreground, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginTop: 12, marginBottom: 12 }}
+            />
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <Pressable onPress={() => setStartDisputeOpen(false)} style={{ flex: 1, paddingVertical: 12, alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 12 }}>
+                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: colors.mutedForeground }}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleStartDispute}
+                disabled={disputeSending || !startDisputeTitle.trim() || !selectedDisputeTenant}
+                style={{ flex: 1, paddingVertical: 12, alignItems: "center", backgroundColor: colors.primary, borderRadius: 12 }}
+              >
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 14, color: colors.primaryForeground }}>Start</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
       )}
     </View>
   );

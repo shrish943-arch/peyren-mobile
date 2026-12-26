@@ -32,7 +32,7 @@ export default function TenantMessagesScreen() {
   // Tenant / tenancy resolution
   const [tenant, setTenant] = useState<{ id: string; full_name: string; flat_id: string | null } | null>(null);
   const [tenancy, setTenancy] = useState<{ id: string; building_id: string; flat_id: string } | null>(null);
-  const [building, setBuilding] = useState<{ id: string; name: string } | null>(null);
+  const [building, setBuilding] = useState<{ id: string; name: string; owner_id: string } | null>(null);
 
   // Announcements state (read-only for tenant)
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -66,7 +66,7 @@ export default function TenantMessagesScreen() {
         setTenancy(ten ? { id: ten.id, building_id: ten.building_id, flat_id: ten.flat_id } : null);
         if (ten) {
           const b = await db.getBuilding(ten.building_id);
-          setBuilding(b ? { id: b.id, name: b.name } : null);
+          setBuilding(b ? { id: b.id, name: b.name, owner_id: b.owner_id } : null);
         }
       }
 
@@ -97,6 +97,36 @@ export default function TenantMessagesScreen() {
     const rows = await db.listHelpSessionsForUser(user.id, role);
     setHelpSessions(rows);
   }, [user, role]);
+
+  const handleStartDispute = async () => {
+    if (!user || !tenant || !tenancy || !building || !startDisputeTitle.trim() || disputeSending) return;
+    setStartDisputeOpen(false);
+    setStartDisputeTitle("");
+    setDisputeSending(true);
+    try {
+      const created = await db.createDispute({
+        tenancyId: tenancy.id,
+        buildingId: tenancy.building_id,
+        ownerId: building.owner_id ?? "",
+        tenantId: tenant.id,
+        title: startDisputeTitle.trim(),
+      });
+      setDisputeOpen({
+        ...created,
+        other_participant_name: "Property owner",
+        building_name: building?.name ?? "",
+        flat_number: null,
+        last_message: null,
+        last_message_at: null,
+        unread_count: 0,
+      } as DisputeWithLastMessage);
+      await loadDisputes();
+    } catch (e) {
+      Alert.alert("Dispute", "Failed to start dispute.");
+    } finally {
+      setDisputeSending(false);
+    }
+  };
 
   useEffect(() => {
     loadAll();
@@ -335,7 +365,7 @@ export default function TenantMessagesScreen() {
                 <EmptyState
                   icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Headphones size={24} color={colors.mutedForeground} /></ClaySurface>}
                   title="No help sessions yet"
-                  body="Start a help session with your property owner."
+                  body="Start a help session with Peyren Support."
                 />
               </View>
             }
@@ -356,6 +386,35 @@ export default function TenantMessagesScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       {renderSectionHeader()}
+
+      {/* Start Dispute form */}
+      {startDisputeOpen && tenancy && (
+        <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.4)", zIndex: 1000 }}>
+          <View style={{ position: "absolute", bottom: 0, left: 0, right: 0, backgroundColor: colors.card, padding: 20, borderTopLeftRadius: 20, borderTopRightRadius: 20 }}>
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 16, color: colors.foreground, marginBottom: 12 }}>Start Dispute</Text>
+            <TextInput
+              value={startDisputeTitle}
+              onChangeText={setStartDisputeTitle}
+              placeholder="Dispute title"
+              placeholderTextColor={colors.mutedForeground}
+              style={{ fontFamily: "Nunito_500Medium", fontSize: 15, color: colors.foreground, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12 }}
+            />
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <Pressable onPress={() => setStartDisputeOpen(false)} style={{ flex: 1, paddingVertical: 12, alignItems: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 12 }}>
+                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: colors.mutedForeground }}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleStartDispute}
+                disabled={disputeSending || !startDisputeTitle.trim()}
+                style={{ flex: 1, paddingVertical: 12, alignItems: "center", backgroundColor: colors.primary, borderRadius: 12 }}
+              >
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 14, color: colors.primaryForeground }}>Start</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      )}
+
       {section === "announcements" && renderAnnouncements()}
       {section === "disputes" && renderDisputes()}
       {section === "help" && renderHelp()}
