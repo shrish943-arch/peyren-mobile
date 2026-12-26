@@ -205,7 +205,9 @@ export function ConversationThread({
             <TouchableOpacity onPress={onClose} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
               <ArrowLeft size={20} color={colors.foreground} strokeWidth={2} />
             </TouchableOpacity>
-            <TopBar title={otherParticipantName} subtitle={`${buildingName}${flatNumber ? ` · Flat ${flatNumber}` : ""}`} />
+            <View style={{ flex: 1 }}>
+              <TopBar title={otherParticipantName} subtitle={`${buildingName}${flatNumber ? ` · Flat ${flatNumber}` : ""}`} />
+            </View>
           </View>
           <FlatList
             ref={flatListRef}

@@ -33,7 +33,6 @@ export default function OwnerMessagesScreen() {
   // Message (private conversation) state
   const [conversations, setConversations] = useState<ConversationWithLastMessage[]>([]);
   const [conversationOpen, setConversationOpen] = useState<ConversationWithLastMessage | null>(null);
-  const [conversationModalOpen, setConversationModalOpen] = useState(false);
 
   // Start Conversation state
   const [showTenantPicker, setShowTenantPicker] = useState(false);
@@ -224,10 +223,7 @@ export default function OwnerMessagesScreen() {
         (payload) => {
           const msg = payload.new as { conversation_id?: string };
           if (!msg.conversation_id) return;
-          const convIds = conversations.map((c) => c.id);
-          if (convIds.includes(msg.conversation_id)) {
-            loadConversations();
-          }
+          loadConversations();
         },
       )
       .subscribe();
@@ -235,7 +231,7 @@ export default function OwnerMessagesScreen() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [user, conversations]);
+  }, [user, loadConversations]);
 
   useEffect(() => {
     loadAll();
@@ -609,14 +605,13 @@ export default function OwnerMessagesScreen() {
       {section === "message" && !conversationOpen && renderMessage()}
       {section === "broadcast" && renderBroadcast()}
 
-      {conversationOpen && conversationModalOpen && (
+      {conversationOpen && (
         <ConversationThread
           conversationId={conversationOpen.id}
           otherParticipantName={conversationOpen.other_participant_name}
           buildingName={conversationOpen.building_name}
           flatNumber={conversationOpen.flat_number}
           onClose={() => {
-            setConversationModalOpen(false);
             setConversationOpen(null);
             loadConversations();
           }}

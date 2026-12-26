@@ -39,7 +39,6 @@ export default function TenantMessagesScreen() {
   // Message (private conversation) state
   const [conversations, setConversations] = useState<ConversationWithLastMessage[]>([]);
   const [conversationOpen, setConversationOpen] = useState<ConversationWithLastMessage | null>(null);
-  const [conversationModalOpen, setConversationModalOpen] = useState(false);
 
   // Broadcast (announcement) state (read-only for tenant)
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -158,10 +157,7 @@ export default function TenantMessagesScreen() {
         (payload) => {
           const msg = payload.new as { conversation_id?: string };
           if (!msg.conversation_id) return;
-          const convIds = conversations.map((c) => c.id);
-          if (convIds.includes(msg.conversation_id)) {
-            loadConversations();
-          }
+          loadConversations();
         },
       )
       .subscribe();
@@ -169,7 +165,7 @@ export default function TenantMessagesScreen() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [user, conversations]);
+  }, [user, loadConversations]);
 
   useEffect(() => {
     loadAll();
@@ -251,7 +247,7 @@ export default function TenantMessagesScreen() {
                   }
                   const convWithLastMsg: ConversationWithLastMessage = {
                     ...conversation,
-                    other_participant_name: tenant?.full_name ?? "Owner",
+                    other_participant_name: "Property owner",
                     building_name: building?.name ?? "",
                     flat_number: flatNumber,
                     last_message: null,
@@ -259,7 +255,6 @@ export default function TenantMessagesScreen() {
                     unread_count: 0,
                   };
                   setConversationOpen(convWithLastMsg);
-                  setConversationModalOpen(true);
                 } catch (e: any) {
                   console.error("Failed to start conversation:", e);
                   Alert.alert("Error", e.message ?? "Failed to start conversation");
@@ -403,14 +398,13 @@ export default function TenantMessagesScreen() {
       {section === "message" && !conversationOpen && renderMessage()}
       {section === "broadcast" && renderBroadcast()}
 
-      {conversationOpen && conversationModalOpen && (
+      {conversationOpen && (
         <ConversationThread
           conversationId={conversationOpen.id}
           otherParticipantName={conversationOpen.other_participant_name}
           buildingName={conversationOpen.building_name}
           flatNumber={conversationOpen.flat_number}
           onClose={() => {
-            setConversationModalOpen(false);
             setConversationOpen(null);
             loadConversations();
           }}
