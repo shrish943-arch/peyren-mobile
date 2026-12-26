@@ -123,7 +123,10 @@ export function BottomDock({ items }: { items: TabItem[] }) {
                 radius={16}
                 style={styles.tab}
               >
-                <View style={{ position: "relative" }}>\n                  <Icon size={20} color={active ? colors.primary : colors.mutedForeground} />\n                  {((role === "owner" && item.to === "/owner/requests" && hasPendingRequests) || (item.to.endsWith("/messages") && hasUnreadChat)) ? <View style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.destructive, borderWidth: 1, borderColor: colors.background }} /> : null}\n                </View>
+                <View style={{ position: "relative" }}>
+                  <Icon size={20} color={active ? colors.primary : colors.mutedForeground} />
+                  {((role === "owner" && item.to === "/owner/requests" && hasPendingRequests) || (item.to.endsWith("/messages") && hasUnreadChat)) ? <View style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.destructive, borderWidth: 1, borderColor: colors.background }} /> : null}
+                </View>
                 <Text style={[styles.tabLabel, { color: active ? colors.primary : colors.mutedForeground }]}>
                   {item.label}
                 </Text>
