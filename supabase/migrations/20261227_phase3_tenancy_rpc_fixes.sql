@@ -533,19 +533,31 @@ BEGIN
     v_rent := COALESCE(v_bill.rent_amount, 0);
 
     -- Get the previous confirmed reading for this tenancy (before the original reading)
+    -- Include both the initial baseline and submitted monthly readings.
+    -- Scope every candidate to v_tenancy.id; exclude the original reading itself.
+    -- Compare dates consistently: reading_month vs reading_month, or submitted_at vs submitted_at.
+    -- Never mix the two in a way that could select a later reading as the previous reading.
     SELECT * INTO v_prev_reading
     FROM public.electricity_meters
     WHERE tenancy_id = v_tenancy.id
-      AND reading_type = 'monthly'
+      AND reading_type IN ('initial', 'monthly')
       AND reading_status = 'submitted'
+      AND id <> v_original_reading.id
       AND (
-            (reading_month IS NOT NULL AND reading_month < v_original_reading.reading_month)
-         OR (reading_month IS NULL AND submitted_at < v_original_reading.submitted_at)
+            (reading_month IS NOT NULL AND v_original_reading.reading_month IS NOT NULL AND reading_month < v_original_reading.reading_month)
+         OR (reading_month IS NULL AND v_original_reading.reading_month IS NULL AND submitted_at < v_original_reading.submitted_at)
       )
     ORDER BY reading_month DESC NULLS LAST, submitted_at DESC
     LIMIT 1;
 
-    v_prev_val := COALESCE(v_prev_reading.reading_value, 0);
+    IF v_prev_reading IS NULL THEN
+        RETURN jsonb_build_object(
+            'success', FALSE,
+            'error', 'No previous confirmed reading found for this tenancy'
+        );
+    END IF;
+
+    v_prev_val := v_prev_reading.reading_value;
 
     IF p_new_reading_value < v_prev_val THEN
         RETURN jsonb_build_object(

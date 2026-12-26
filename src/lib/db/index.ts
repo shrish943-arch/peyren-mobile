@@ -954,10 +954,8 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
   if (role === "tenant") {
     query = query.eq("tenant_id", userId);
   } else {
-    // Owner: conversations for buildings they own
-    query = query
-      .select("*, buildings!conversations_building_id_fkey(name, owner_id)")
-      .eq("buildings.owner_id", userId) as any;
+    // Owner: conversations where they are the recorded owner
+    query = query.eq("owner_id", userId);
   }
 
   const { data: conversations, error } = await query;
