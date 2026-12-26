@@ -547,7 +547,7 @@ BEGIN
       AND id <> v_original_reading.id
       AND (
             (reading_month IS NOT NULL AND v_original_reading.reading_month IS NOT NULL AND reading_month < v_original_reading.reading_month)
-         OR (reading_month IS NULL AND submitted_at < v_original_reading.submitted_at)
+         OR (reading_type = 'initial' AND reading_month IS NULL AND submitted_at < v_original_reading.submitted_at)
       )
     ORDER BY reading_month DESC NULLS LAST, submitted_at DESC
     LIMIT 1;
