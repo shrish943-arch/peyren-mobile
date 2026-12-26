@@ -3,7 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -11,19 +11,16 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { ChevronRight, Headphones, MessageCircle, Send } from "lucide-react-native";
+import { ChevronRight, MessageCircle, Send } from "lucide-react-native";
 import { ClayBadge, ClayCard, ClaySurface, ScreenTitle, EmptyState } from "@/components/clay/clay";
 import { Screen, TopBar } from "@/components/clay/shell";
-import type { Announcement, ConversationWithLastMessage, DisputeWithLastMessage, HelpSessionWithLastMessage } from "@/data/types";
+import type { Announcement, ConversationWithLastMessage } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import { supabase } from "@/lib/supabase";
 import * as db from "@/lib/db";
-import {
-  useAnnouncementsRealtime,
-  useConversationRealtime,
-  useDisputeMessagesRealtime,
-} from "@/lib/chat-realtime";
+import { useAnnouncementsRealtime } from "@/lib/chat-realtime";
+import { ConversationThread } from "@/components/chat/ConversationThread";
 
 type Section = "message" | "broadcast";
 
@@ -42,6 +39,7 @@ export default function TenantMessagesScreen() {
   // Message (private conversation) state
   const [conversations, setConversations] = useState<ConversationWithLastMessage[]>([]);
   const [conversationOpen, setConversationOpen] = useState<ConversationWithLastMessage | null>(null);
+  const [conversationModalOpen, setConversationModalOpen] = useState(false);
 
   // Broadcast (announcement) state (read-only for tenant)
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -209,6 +207,40 @@ export default function TenantMessagesScreen() {
               title="No conversations yet"
               body="Start a conversation with your property owner."
             />
+            <Pressable
+              onPress={async () => {
+                if (!tenancy) return;
+                try {
+                  const conversation = await db.getOrCreateConversationForTenancy(tenancy.id);
+                  if (!conversation) {
+                    Alert.alert("Error", "Failed to create conversation");
+                    return;
+                  }
+                  let flatNumber: string | null = null;
+                  if (tenancy.flat_id) {
+                    const flat = await db.getFlat(tenancy.flat_id);
+                    flatNumber = flat?.flat_number ?? null;
+                  }
+                  const convWithLastMsg: ConversationWithLastMessage = {
+                    ...conversation,
+                    other_participant_name: tenant?.full_name ?? "Owner",
+                    building_name: building?.name ?? "",
+                    flat_number: flatNumber,
+                    last_message: null,
+                    last_message_at: null,
+                    unread_count: 0,
+                  };
+                  setConversationOpen(convWithLastMsg);
+                  setConversationModalOpen(true);
+                } catch (e: any) {
+                  console.error("Failed to start conversation:", e);
+                  Alert.alert("Error", e.message ?? "Failed to start conversation");
+                }
+              }}
+              style={{ marginTop: 16, paddingVertical: 12, paddingHorizontal: 24, backgroundColor: colors.primary, borderRadius: 12 }}
+            >
+              <Text style={{ fontFamily: "Nunito_600SemiBold", fontSize: 14, color: colors.primaryForeground }}>Message owner</Text>
+            </Pressable>
           </View>
         ) : (
           <FlatList
@@ -343,437 +375,19 @@ export default function TenantMessagesScreen() {
       {section === "message" && !conversationOpen && renderMessage()}
       {section === "broadcast" && renderBroadcast()}
 
-      {conversationOpen && (
-        <MessageThread
-          conversation={conversationOpen}
+      {conversationOpen && conversationModalOpen && (
+        <ConversationThread
+          conversationId={conversationOpen.id}
+          otherParticipantName={conversationOpen.other_participant_name}
+          buildingName={conversationOpen.building_name}
+          flatNumber={conversationOpen.flat_number}
+          onClose={() => {
+            setConversationModalOpen(false);
+            setConversationOpen(null);
+          }}
           onMessageSent={loadConversations}
-          onClose={() => setConversationOpen(null)}
         />
       )}
     </View>
-  );
-}
-
-// ============ MESSAGE THREAD COMPONENT ============
-function MessageThread({ conversation, onMessageSent, onClose }: { conversation: ConversationWithLastMessage; onMessageSent: () => void; onClose: () => void }) {
-  const { colors } = useAppState();
-  const { user, profile } = useAuth();
-  const [messages, setMessages] = useState<any[]>([]);
-  const [draft, setDraft] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-
-  const loadMessages = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      const rows = await db.listMessagesForConversation(conversation.id, { pageSize: 50 });
-      const mine = user.id;
-      const mapped = rows.map((m) => ({
-        ...m,
-        sender_name: m.sender_id === mine ? (profile?.full_name || "Tenant") : "",
-        is_read: !!m.read_at,
-      }));
-      setMessages(mapped);
-    } catch (e) {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
-  }, [conversation.id, user, profile?.full_name]);
-
-  useEffect(() => {
-    loadMessages();
-  }, [loadMessages]);
-
-  // Realtime: new messages for this conversation
-  useConversationRealtime(
-    conversation.id,
-    useCallback((msg: any) => {
-      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
-    }, []),
-    useCallback((msg: any) => {
-      setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
-    }, []),
-  );
-
-  const onSend = async () => {
-    if (!draft.trim() || !user || sending) return;
-    const content = draft.trim();
-    setDraft("");
-    setSending(true);
-    try {
-      const sent = await db.sendConversationMessage({
-        conversationId: conversation.id,
-        senderId: user.id,
-        senderName: profile?.full_name || "Tenant",
-        content,
-      });
-      setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
-      onMessageSent();
-    } catch (e: any) {
-      setDraft(content);
-      Alert.alert("Send failed", e.message ?? "Could not send message. Please try again.");
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const onMarkRead = useCallback(async () => {
-    if (!user) return;
-    await db.markConversationMessagesRead(conversation.id, user.id);
-    setMessages((prev) => prev.map((m) => (m.sender_id !== user.id ? { ...m, is_read: true } : m)));
-  }, [conversation.id, user]);
-
-  useEffect(() => {
-    onMarkRead();
-  }, [onMarkRead]);
-
-  return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <FlatList
-        data={messages}
-        ListHeaderComponent={
-          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
-            <TopBar title={conversation.other_participant_name} subtitle={`${conversation.building_name}${conversation.flat_number ? ` · Flat ${conversation.flat_number}` : ""}`} />
-            {loading && (
-              <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-                <ActivityIndicator color={colors.primary} />
-              </View>
-            )}
-          </View>
-        }
-        ListEmptyComponent={
-          !loading ? (
-            <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
-              <EmptyState
-                icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Send size={24} color={colors.mutedForeground} /></ClaySurface>}
-                title="No messages yet"
-                body={`Start a conversation with ${conversation.other_participant_name}.`}
-              />
-            </View>
-          ) : null
-        }
-        renderItem={({ item }: { item: any }) => {
-          const mine = item.sender_id === user?.id;
-          return (
-            <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
-              <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
-                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
-                <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
-                  {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                  {item.is_read && !mine ? "  ✓" : ""}
-                </Text>
-              </ClaySurface>
-            </View>
-          );
-        }}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingBottom: 100 }}
-        showsVerticalScrollIndicator={true}
-      />
-      <View style={{ position: "absolute", left: 16, right: 16, bottom: 24 }}>
-        <ClaySurface radius={999} style={{ flexDirection: "row", alignItems: "center", padding: 8, paddingLeft: 14 }}>
-          <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={onSend} editable={!sending} placeholder="Write a message…" placeholderTextColor={colors.mutedForeground} style={{ flex: 1, fontFamily: "Nunito_500Medium", color: colors.foreground }} />
-          <Pressable onPress={onSend} disabled={sending || !draft.trim()}>
-            <ClaySurface surface="primary" radius={999} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-              <Send size={18} color={colors.primaryForeground} />
-            </ClaySurface>
-          </Pressable>
-        </ClaySurface>
-      </View>
-    </KeyboardAvoidingView>
-  );
-}
-
-// ============ DISPUTE THREAD COMPONENT (retained, not visible in tabs) ============
-function DisputeThread({ dispute, onMessageSent, onClose, setDisputeOpen }: { dispute: DisputeWithLastMessage; onMessageSent: () => void; onClose: () => void; setDisputeOpen: (d: DisputeWithLastMessage | null) => void }) {
-  const { colors } = useAppState();
-  const { user, profile } = useAuth();
-  const [messages, setMessages] = useState<any[]>([]);
-  const [draft, setDraft] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-  const [closing, setClosing] = useState(false);
-
-  const loadMessages = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      const rows = await db.listDisputeMessages(dispute.id, { pageSize: 50 });
-      const mine = user.id;
-      const mapped = rows.map((m) => ({
-        ...m,
-        sender_name: m.sender_id === mine ? (profile?.full_name || "Tenant") : "",
-        is_read: !!m.read_at,
-      }));
-      setMessages(mapped);
-    } catch (e) {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
-  }, [dispute.id, user, profile?.full_name]);
-
-  useEffect(() => {
-    loadMessages();
-  }, [loadMessages]);
-
-  // Realtime: new dispute messages for this thread
-  useDisputeMessagesRealtime(
-    dispute.id,
-    useCallback((msg: any) => {
-      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
-    }, []),
-    useCallback((msg: any) => {
-      setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
-    }, []),
-  );
-
-  const onSend = async () => {
-    if (!draft.trim() || !user || sending) return;
-    const content = draft.trim();
-    setDraft("");
-    setSending(true);
-    try {
-      const sent = await db.sendDisputeMessage({
-        disputeId: dispute.id,
-        senderId: user.id,
-        senderName: profile?.full_name || "Tenant",
-        content,
-      });
-      setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
-      onMessageSent();
-    } catch (e: any) {
-      setDraft(content);
-      Alert.alert("Send failed", e.message ?? "Could not send message. Please try again.");
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const onMarkRead = useCallback(async () => {
-    if (!user) return;
-    await db.markDisputeMessagesRead(dispute.id, user.id);
-    setMessages((prev) => prev.map((m) => (m.sender_id !== user.id ? { ...m, is_read: true } : m)));
-  }, [dispute.id, user]);
-
-  useEffect(() => {
-    onMarkRead();
-  }, [onMarkRead]);
-
-  const handleCloseDispute = async () => {
-    Alert.alert(
-      "Close dispute?",
-      "This dispute will be marked closed. The conversation history will remain available, and a new dispute can be started later.",
-      [
-        { text: "Cancel", style: "cancel" },
-        { text: "Close", style: "destructive", onPress: async () => {
-          setClosing(true);
-          try {
-            const updated = await db.closeDispute(dispute.id);
-            onMessageSent();
-            setDisputeOpen(updated as DisputeWithLastMessage);
-            Alert.alert("Dispute closed", "The dispute has been marked closed. The conversation history remains available.");
-          } catch (e: any) {
-            Alert.alert("Close failed", e.message ?? "Could not close dispute. Please try again.");
-          } finally {
-            setClosing(false);
-          }
-        }},
-      ]
-    );
-  };
-
-  return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <FlatList
-        data={messages}
-        ListHeaderComponent={
-          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
-            <TopBar title={dispute.other_participant_name} subtitle={`${dispute.building_name}${dispute.flat_number ? ` · Flat ${dispute.flat_number}` : ""}`} />
-            <Pressable
-              onPress={handleCloseDispute}
-              disabled={dispute.status === "closed" || closing}
-              style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: colors.border }}
-            >
-              <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.destructive, fontSize: 12 }}>Close Dispute</Text>
-            </Pressable>
-            {loading && (
-              <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-                <ActivityIndicator color={colors.primary} />
-              </View>
-            )}
-          </View>
-        }
-        ListEmptyComponent={
-          !loading ? (
-            <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
-              <EmptyState
-                icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Send size={24} color={colors.mutedForeground} /></ClaySurface>}
-                title="No messages yet"
-                body={`Start a dispute with ${dispute.other_participant_name}.`}
-              />
-            </View>
-          ) : null
-        }
-        renderItem={({ item }: { item: any }) => {
-          const mine = item.sender_id === user?.id;
-          return (
-            <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
-              <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
-                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
-                <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
-                  {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                  {item.is_read && !mine ? "  ✓" : ""}
-                </Text>
-              </ClaySurface>
-            </View>
-          );
-        }}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingBottom: 100 }}
-        showsVerticalScrollIndicator={true}
-      />
-      <View style={{ position: "absolute", left: 16, right: 16, bottom: 24 }}>
-        <ClaySurface radius={999} style={{ flexDirection: "row", alignItems: "center", padding: 8, paddingLeft: 14 }}>
-          <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={onSend} editable={!sending} placeholder="Write a message…" placeholderTextColor={colors.mutedForeground} style={{ flex: 1, fontFamily: "Nunito_500Medium", color: colors.foreground }} />
-          <Pressable onPress={onSend} disabled={sending || !draft.trim()}>
-            <ClaySurface surface="primary" radius={999} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-              <Send size={18} color={colors.primaryForeground} />
-            </ClaySurface>
-          </Pressable>
-        </ClaySurface>
-      </View>
-    </KeyboardAvoidingView>
-  );
-}
-
-// ============ HELP THREAD COMPONENT ============
-function HelpThread({ session, onMessageSent, onClose, ending, setEnding }: { session: HelpSessionWithLastMessage; onMessageSent: () => void; onClose: () => void; ending: boolean; setEnding: (v: boolean) => void }) {
-  const { colors } = useAppState();
-  const { user, profile } = useAuth();
-  const [messages, setMessages] = useState<any[]>([]);
-  const [draft, setDraft] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-
-  const loadMessages = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      const rows = await db.listHelpMessages(session.id, { pageSize: 50 });
-      const mine = user.id;
-      const mapped = rows.map((m) => ({
-        ...m,
-        sender_name: m.sender_id === mine ? (profile?.full_name || (user.role === "owner" ? "Owner" : "Tenant")) : "",
-        is_read: !!m.read_at,
-      }));
-      setMessages(mapped);
-    } catch (e) {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
-  }, [session.id, user, profile?.full_name, user?.role]);
-
-  useEffect(() => {
-    loadMessages();
-  }, [loadMessages]);
-
-  const onSend = async () => {
-    if (!draft.trim() || !user || sending) return;
-    const content = draft.trim();
-    setDraft("");
-    setSending(true);
-    try {
-      const sent = await db.sendHelpMessage({
-        sessionId: session.id,
-        senderId: user.id,
-        senderName: profile?.full_name || (user.role === "owner" ? "Owner" : "Tenant"),
-        content,
-      });
-      setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
-      onMessageSent();
-    } catch (e) {
-      setDraft(content);
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const onMarkRead = useCallback(async () => {
-    if (!user) return;
-    await db.markHelpMessagesRead(session.id, user.id);
-    setMessages((prev) => prev.map((m) => (m.sender_id !== user.id ? { ...m, is_read: true } : m)));
-  }, [session.id, user]);
-
-  useEffect(() => {
-    onMarkRead();
-  }, [onMarkRead]);
-
-  const onEndSession = async () => {
-    await Alert.alert("End help session?", "This will delete all messages and attachments in this session. This cannot be undone.", [
-      { text: "Cancel", style: "cancel" },
-      { text: "End Session", style: "destructive", onPress: async () => {
-        setEnding(true);
-        try {
-          await db.endHelpSession(session.id);
-          onClose();
-        } catch (e) {
-          Alert.alert("Help", "Failed to end session.");
-        } finally {
-          setEnding(false);
-        }
-      }},
-    ]);
-  };
-
-  return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <FlatList
-        data={messages}
-        ListHeaderComponent={
-          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
-            <TopBar title={session.other_participant_name} subtitle={`${session.building_name}${session.flat_number ? ` · Flat ${session.flat_number}` : ""}`} />
-          </View>
-        }
-        ListEmptyComponent={
-          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
-            <EmptyState icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Headphones size={24} color={colors.mutedForeground} /></ClaySurface>} title="No messages yet" body={`Start a help conversation with ${session.other_participant_name}.`} />
-          </View>
-        }
-        renderItem={({ item }: { item: any }) => {
-          const mine = item.sender_id === user?.id;
-          return (
-            <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
-              <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
-                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
-                <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
-                  {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                  {item.is_read && !mine ? "  ✓" : ""}
-                </Text>
-              </ClaySurface>
-            </View>
-          );
-        }}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingBottom: 100 }}
-        showsVerticalScrollIndicator={true}
-      />
-      <View style={{ position: "absolute", left: 16, right: 16, bottom: 24 }}>
-        <ClaySurface radius={999} style={{ flexDirection: "row", alignItems: "center", padding: 8, paddingLeft: 14 }}>
-          <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={onSend} editable={!sending && !ending} placeholder="Write a message…" placeholderTextColor={colors.mutedForeground} style={{ flex: 1, fontFamily: "Nunito_500Medium", color: colors.foreground }} />
-          <Pressable onPress={onSend} disabled={sending || ending || !draft.trim()}>
-            <ClaySurface surface="primary" radius={999} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-              <Send size={18} color={colors.primaryForeground} />
-            </ClaySurface>
-          </Pressable>
-        </ClaySurface>
-      </View>
-      <Pressable onPress={onEndSession} disabled={ending} style={{ marginTop: 8, alignItems: "center" }}>
-        <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.destructive }}>End Session</Text>
-      </Pressable>
-    </KeyboardAvoidingView>
   );
 }

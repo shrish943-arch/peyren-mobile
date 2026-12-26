@@ -3,18 +3,21 @@ import {
   ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
-  ScrollView,
+  SafeAreaView,
+  StatusBar,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from "react-native";
-import { Send } from "lucide-react-native";
+import { ArrowLeft, Send } from "lucide-react-native";
 import { ClaySurface } from "@/components/clay/clay";
 import { EmptyState } from "@/components/clay/clay";
 import { TopBar } from "@/components/clay/shell";
-import type { ConversationMessage, DbMessage } from "@/data/types";
+import type { ConversationMessage } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import * as db from "@/lib/db";
@@ -25,6 +28,7 @@ interface ConversationThreadProps {
   otherParticipantName: string;
   buildingName: string;
   flatNumber: string | null;
+  onClose: () => void;
   onMessageSent?: () => void;
 }
 
@@ -33,6 +37,7 @@ export function ConversationThread({
   otherParticipantName,
   buildingName,
   flatNumber,
+  onClose,
   onMessageSent,
 }: ConversationThreadProps) {
   const { colors } = useAppState();
@@ -179,31 +184,29 @@ export function ConversationThread({
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <TopBar title={otherParticipantName} subtitle={`${buildingName}${flatNumber ? ` · Flat ${flatNumber}` : ""}`} />
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}
-      >
-        {loading ? (
-          <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-            <ActivityIndicator color={colors.primary} />
+    <Modal
+      visible={true}
+      transparent
+      animationType="none"
+      onRequestClose={() => {
+        onClose();
+      }}
+    >
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+        <StatusBar barStyle="default" />
+        <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior="padding">
+          <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8, gap: 8 }}>
+            <TouchableOpacity onPress={onClose} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+              <ArrowLeft size={20} color={colors.foreground} strokeWidth={2} />
+            </TouchableOpacity>
+            <TopBar title={otherParticipantName} subtitle={`${buildingName}${flatNumber ? ` · Flat ${flatNumber}` : ""}`} />
           </View>
-        ) : messages.length === 0 ? (
-          <EmptyState
-            icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}>
-              <Send size={24} color={colors.mutedForeground} />
-            </ClaySurface>}
-            title="No messages yet"
-            body={`Start a conversation with ${otherParticipantName}.`}
-          />
-        ) : (
           <FlatList
             ref={flatListRef}
             data={messages}
             renderItem={renderItem}
             keyExtractor={(item) => item.id}
-            contentContainerStyle={{ paddingBottom: 100 }}
+            contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 100 }}
             showsVerticalScrollIndicator={true}
             onScrollBeginDrag={() => {
               atBottomRef.current = false;
@@ -211,34 +214,43 @@ export function ConversationThread({
             onMomentumScrollEnd={() => {
               atBottomRef.current = true;
             }}
+            ListEmptyComponent={
+              <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
+                <EmptyState
+                  icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}>
+                    <Send size={24} color={colors.mutedForeground} />
+                  </ClaySurface>}
+                  title="No messages yet"
+                  body={`Start a conversation with ${otherParticipantName}.`}
+                />
+              </View>
+            }
           />
-        )}
-      </ScrollView>
-
-      <View style={{ position: "absolute", left: 16, right: 16, bottom: 24 }}>
-        <ClaySurface radius={999} style={{ flexDirection: "row", alignItems: "center", padding: 8, paddingLeft: 14 }}>
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            onSubmitEditing={onSend}
-            editable={!sending}
-            placeholder="Write a message…"
-            placeholderTextColor={colors.mutedForeground}
-            style={{ flex: 1, fontFamily: "Nunito_500Medium", color: colors.foreground }}
-          />
-          <Pressable onPress={onSend} disabled={sending || !draft.trim()}>
-            <ClaySurface surface="primary" radius={999} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-              <Send size={18} color={colors.primaryForeground} />
+          <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}>
+            <ClaySurface radius={999} style={{ flexDirection: "row", alignItems: "center", padding: 8, paddingLeft: 14 }}>
+              <TextInput
+                value={draft}
+                onChangeText={setDraft}
+                onSubmitEditing={onSend}
+                editable={!sending}
+                placeholder="Write a message…"
+                placeholderTextColor={colors.mutedForeground}
+                style={{ flex: 1, fontFamily: "Nunito_500Medium", color: colors.foreground }}
+              />
+              <Pressable onPress={onSend} disabled={sending || !draft.trim()}>
+                <ClaySurface surface="primary" radius={999} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+                  <Send size={18} color={colors.primaryForeground} />
+                </ClaySurface>
+              </Pressable>
             </ClaySurface>
-          </Pressable>
-        </ClaySurface>
-      </View>
-
-      {error && (
-        <View style={{ padding: 16 }}>
-          <Text style={{ color: colors.destructive, fontSize: 12, fontFamily: "Nunito_500Medium" }}>{error}</Text>
-        </View>
-      )}
-    </KeyboardAvoidingView>
+          </View>
+          {error && (
+            <View style={{ padding: 16 }}>
+              <Text style={{ color: colors.destructive, fontSize: 12, fontFamily: "Nunito_500Medium" }}>{error}</Text>
+            </View>
+          )}
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
   );
 }
