@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { ChevronRight, MessageCircle } from "lucide-react-native";
 import { ClayBadge, ClayCard, ClaySurface, ScreenTitle, EmptyState } from "@/components/clay/clay";
@@ -18,7 +18,7 @@ export default function OwnerMessagesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<ConversationWithLastMessage | null>(null);
   const [threadOpen, setThreadOpen] = useState(false);
-  const [conversationsInitialized, setConversationsInitialized] = useState(false);
+  const conversationsInitialized = useRef(false);
 
   const loadConversations = useCallback(async () => {
     if (!user) return;
@@ -27,13 +27,18 @@ export default function OwnerMessagesScreen() {
       const role = (profile?.role as "owner" | "tenant") ?? "owner";
 
       // Auto-create conversations for all active tenancies (once per mount)
-      if (!conversationsInitialized) {
-        setConversationsInitialized(true);
+      if (!conversationsInitialized.current) {
+        conversationsInitialized.current = true;
         try {
           const tenancies = await db.getActiveTenanciesForOwner(user.id);
-          await Promise.allSettled(
+          const results = await Promise.allSettled(
             tenancies.map((t) => db.getOrCreateConversationForTenancy(t.id)),
           );
+          results.forEach((result, idx) => {
+            if (result.status === "rejected") {
+              if (__DEV__) console.warn("Failed to auto-create owner conversation for tenancy", tenancies[idx]?.id, result.reason);
+            }
+          });
         } catch (e) {
           if (__DEV__) console.warn("Failed to auto-create owner conversations:", e);
           // Non-fatal: continue to load existing conversations
@@ -49,7 +54,7 @@ export default function OwnerMessagesScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user, profile?.role, conversationsInitialized]);
+  }, [user, profile?.role]);
 
   useEffect(() => {
     loadConversations();

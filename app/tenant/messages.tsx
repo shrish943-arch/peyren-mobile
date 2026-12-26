@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { ChevronRight, MessageCircle } from "lucide-react-native";
 import { ClayBadge, ClayCard, ClaySurface, ScreenTitle, EmptyState } from "@/components/clay/clay";
@@ -18,7 +18,7 @@ export default function TenantMessagesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<ConversationWithLastMessage | null>(null);
   const [threadOpen, setThreadOpen] = useState(false);
-  const [conversationsInitialized, setConversationsInitialized] = useState(false);
+  const conversationsInitialized = useRef(false);
 
   const loadConversations = useCallback(async () => {
     if (!user) return;
@@ -27,8 +27,8 @@ export default function TenantMessagesScreen() {
       const role = (profile?.role as "owner" | "tenant") ?? "tenant";
 
       // Auto-create conversation for the tenant's active tenancy (once per mount)
-      if (!conversationsInitialized) {
-        setConversationsInitialized(true);
+      if (!conversationsInitialized.current) {
+        conversationsInitialized.current = true;
         try {
           const tenant = await db.getActiveTenantForAuth(user.id);
           if (tenant) {
@@ -52,7 +52,7 @@ export default function TenantMessagesScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user, profile?.role, conversationsInitialized]);
+  }, [user, profile?.role]);
 
   useEffect(() => {
     loadConversations();
