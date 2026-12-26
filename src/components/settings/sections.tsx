@@ -310,6 +310,7 @@ export function SecuritySettings({ onSignedOut }: { onSignedOut: () => void }) {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [saving, setSaving] = useState(false);
+  const [deletionBusy, setDeletionBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -344,6 +345,38 @@ export function SecuritySettings({ onSignedOut }: { onSignedOut: () => void }) {
   const handleSignOut = async () => {
     await signOut();
     onSignedOut();
+  };
+
+  const handleRequestDeletion = async () => {
+    setError(null);
+    setSuccess(null);
+    const email = user?.email;
+    if (!email) {
+      setError("No account email found.");
+      return;
+    }
+    setDeletionBusy(true);
+    try {
+      const supportEmail = "support@peyren.com";
+      const subject = encodeURIComponent("Delete my Peyren account");
+      const body = encodeURIComponent(
+        `Please delete my Peyren account.\n\nAccount email: ${email}\n\nRegards,\nPeyren user`,
+      );
+      const mailtoUrl = `mailto:${supportEmail}?subject=${subject}&body=${body}`;
+
+      const canOpen = await Linking.canOpenURL(mailtoUrl);
+      if (!canOpen) {
+        setError(`No email app available. Please email ${supportEmail} directly with subject "Delete my Peyren account".`);
+        return;
+      }
+
+      await Linking.openURL(mailtoUrl);
+      setSuccess("Deletion request email opened. We will contact you at " + email + ".");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to open email app.");
+    } finally {
+      setDeletionBusy(false);
+    }
   };
 
   return (
@@ -392,6 +425,15 @@ export function SecuritySettings({ onSignedOut }: { onSignedOut: () => void }) {
       <SettingsCard title="Sign out" subtitle="Sign out of your Peyren account." danger>
         <ClayButton variant="danger" onPress={handleSignOut}>
           <BtnLabel>Sign out</BtnLabel>
+        </ClayButton>
+      </SettingsCard>
+
+      <SettingsCard title="Request account deletion" subtitle="Permanently delete your Peyren account." danger>
+        <Text style={{ ...styles.hint, color: colors.mutedForeground, marginBottom: 12 }}>
+          We will process your request and contact you at {user?.email ?? "your account email"}.
+        </Text>
+        <ClayButton variant="danger" onPress={handleRequestDeletion}>
+          <BtnLabel>{deletionBusy ? "Sending…" : "Request deletion"}</BtnLabel>
         </ClayButton>
       </SettingsCard>
     </View>

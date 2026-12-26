@@ -64,6 +64,31 @@ export default function AuthScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
+  const requestPasswordReset = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (!email.trim()) {
+      setErrorMsg("Please enter your email first.");
+      return;
+    }
+    if (!process.env.EXPO_PUBLIC_SUPABASE_URL || !process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY) {
+      setErrorMsg("Missing Supabase env. Restart Expo after setting .env.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: "peyren://reset-password",
+      });
+      if (error) throw error;
+      setInfoMsg("Password reset email sent. Check your inbox.");
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : "Failed to send reset email.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useEffect(() => {
     const msg = oauthErrorMessage(typeof errorParam === "string" ? errorParam : undefined);
     if (msg) setErrorMsg(msg);
@@ -308,6 +333,11 @@ export default function AuthScreen() {
             {busy ? "Please wait…" : register ? "Create account" : "Sign in"}
           </BtnLabel>
         </ClayButton>
+        {!register && (
+          <ClayButton variant="ghost" size="lg" disabled={anyBusy} onPress={requestPasswordReset}>
+            <BtnLabel color={colors.mutedForeground}>Forgot password?</BtnLabel>
+          </ClayButton>
+        )}
         <ClayButton
           variant="ghost"
           size="lg"
