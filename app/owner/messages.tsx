@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, Text, View } from "react-native";
 import { ChevronRight, MessageCircle } from "lucide-react-native";
 import { ClayBadge, ClayCard, ClaySurface, ScreenTitle, EmptyState } from "@/components/clay/clay";
 import { Screen, TopBar } from "@/components/clay/shell";
@@ -99,6 +99,26 @@ export default function OwnerMessagesScreen() {
 
   const unreadTotal = useMemo(() => conversations.reduce((s, c) => s + c.unread_count, 0), [conversations]);
 
+  const renderHeader = () => (
+    <View style={{ paddingHorizontal: 20, paddingVertical: 16 }}>
+      <TopBar title="Messages" subtitle="Tenant chats" />
+      <ScreenTitle title="Messages" subtitle="Reply fast, broadcast when it matters" />
+      {unreadTotal > 0 ? <ClayBadge tone="accent">{unreadTotal} unread</ClayBadge> : null}
+    </View>
+  );
+
+  const renderEmpty = () => (
+    <View style={{ paddingHorizontal: 20, paddingVertical: 40, alignItems: "center" }}>
+      <EmptyState
+        icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}>
+          <MessageCircle size={24} color={colors.mutedForeground} />
+        </ClaySurface>}
+        title="No conversations yet"
+        body="Start a conversation with a tenant from one of your buildings."
+      />
+    </View>
+  );
+
   if (loading) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background, justifyContent: "center", alignItems: "center" }}>
@@ -108,71 +128,54 @@ export default function OwnerMessagesScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: colors.background }}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={loadConversations} colors={[colors.primary]} />
-      }
-    >
-      <TopBar title="Messages" subtitle="Tenant chats" />
-      <Screen>
-        <ScreenTitle title="Messages" subtitle="Reply fast, broadcast when it matters" />
-        {unreadTotal > 0 ? (
-          <ClayBadge tone="accent">{unreadTotal} unread</ClayBadge>
-        ) : null}
-        {conversations.length === 0 ? (
-          <EmptyState
-            icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}>
-              <MessageCircle size={24} color={colors.mutedForeground} />
-            </ClaySurface>}
-            title="No conversations yet"
-            body="Start a conversation with a tenant from one of your buildings."
-          />
-        ) : (
-          <FlatList
-            data={conversations}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => (
-              <Pressable onPress={() => handlePress(item)} style={{ paddingHorizontal: 20, paddingVertical: 10 }}>
-                <ClayCard style={{ flexDirection: "row", alignItems: "center", gap: 12, width: "100%" }}>
-                  <ClaySurface surface="primary" radius={16} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-                    <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.primaryForeground }}>
-                      {item.other_participant_name.split(" ").map((p) => p[0]).join("")}
-                    </Text>
-                  </ClaySurface>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{item.other_participant_name}</Text>
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
-                      {item.building_name}{item.flat_number ? ` · Flat ${item.flat_number}` : ""}
-                    </Text>
-                  </View>
-                  <View style={{ gap: 4 }}>
-                    {item.last_message ? (
-                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.foreground }}>
-                        {item.last_message.content}
-                      </Text>
-                    ) : (
-                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.mutedForeground }}>
-                        No messages yet
-                      </Text>
-                    )}
-                    {item.last_message_at ? (
-                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground }}>
-                        {new Date(item.last_message_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                      </Text>
-                    ) : null}
-                    {item.unread_count > 0 ? (
-                      <ClayBadge tone="accent">{item.unread_count}</ClayBadge>
-                    ) : null}
-                  </View>
-                  <ChevronRight size={16} color={colors.mutedForeground} />
-                </ClayCard>
-              </Pressable>
-            )}
-            contentContainerStyle={{ paddingBottom: 100 }}
-          />
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <FlatList
+        data={conversations}
+        keyExtractor={(item) => item.id}
+        ListHeaderComponent={renderHeader}
+        ListEmptyComponent={renderEmpty}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={loadConversations} colors={[colors.primary]} />
+        }
+        renderItem={({ item }) => (
+          <Pressable onPress={() => handlePress(item)} style={{ paddingHorizontal: 20, paddingVertical: 10 }}>
+            <ClayCard style={{ flexDirection: "row", alignItems: "center", gap: 12, width: "100%" }}>
+              <ClaySurface surface="primary" radius={16} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.primaryForeground }}>
+                  {item.other_participant_name.split(" ").map((p) => p[0]).join("")}
+                </Text>
+              </ClaySurface>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{item.other_participant_name}</Text>
+                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
+                  {item.building_name}{item.flat_number ? ` · Flat ${item.flat_number}` : ""}
+                </Text>
+              </View>
+              <View style={{ gap: 4 }}>
+                {item.last_message ? (
+                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.foreground }}>
+                    {item.last_message.content}
+                  </Text>
+                ) : (
+                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.mutedForeground }}>
+                    No messages yet
+                  </Text>
+                )}
+                {item.last_message_at ? (
+                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground }}>
+                    {new Date(item.last_message_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                  </Text>
+                ) : null}
+                {item.unread_count > 0 ? (
+                  <ClayBadge tone="accent">{item.unread_count}</ClayBadge>
+                ) : null}
+              </View>
+              <ChevronRight size={16} color={colors.mutedForeground} />
+            </ClayCard>
+          </Pressable>
         )}
-      </Screen>
+        contentContainerStyle={{ paddingBottom: 100 }}
+      />
 
       {threadOpen && selected && (
         <ConversationThread
@@ -183,6 +186,6 @@ export default function OwnerMessagesScreen() {
           onMessageSent={onMessageSent}
         />
       )}
-    </ScrollView>
+    </View>
   );
 }
