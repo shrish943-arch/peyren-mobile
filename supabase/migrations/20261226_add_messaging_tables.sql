@@ -50,6 +50,7 @@ DROP POLICY IF EXISTS "Tenants can view their own conversations" ON public.conve
 CREATE POLICY "Tenants can view their own conversations"
 ON public.conversations
 FOR SELECT
+TO authenticated
 USING (tenant_id = auth.uid());
 
 -- Owners can view conversations for their own properties
@@ -57,6 +58,7 @@ DROP POLICY IF EXISTS "Owners can view conversations for their properties" ON pu
 CREATE POLICY "Owners can view conversations for their properties"
 ON public.conversations
 FOR SELECT
+TO authenticated
 USING (
     EXISTS (
         SELECT 1 FROM public.buildings b
@@ -72,6 +74,7 @@ DROP POLICY IF EXISTS "Tenants can view messages in their conversations" ON publ
 CREATE POLICY "Tenants can view messages in their conversations"
 ON public.messages
 FOR SELECT
+TO authenticated
 USING (
     EXISTS (
         SELECT 1 FROM public.conversations c
@@ -85,6 +88,7 @@ DROP POLICY IF EXISTS "Owners can view messages in their conversations" ON publi
 CREATE POLICY "Owners can view messages in their conversations"
 ON public.messages
 FOR SELECT
+TO authenticated
 USING (
     EXISTS (
         SELECT 1 FROM public.conversations c
@@ -101,6 +105,7 @@ DROP POLICY IF EXISTS "Participants can send messages in their own conversations
 CREATE POLICY "Participants can send messages in their own conversations"
 ON public.messages
 FOR INSERT
+TO authenticated
 WITH CHECK (
     sender_id = auth.uid()
     AND length(trim(content)) > 0
@@ -129,7 +134,7 @@ RETURNS TABLE (
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = 'public'
+SET search_path = ''
 AS $$
 DECLARE
     v_tenant_auth_id uuid;
@@ -205,7 +210,7 @@ CREATE OR REPLACE FUNCTION public.mark_conversation_messages_read(p_conversation
 RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = 'public'
+SET search_path = ''
 AS $$
 DECLARE
     v_caller_uid uuid;
@@ -249,6 +254,11 @@ $$;
 REVOKE ALL ON FUNCTION public.mark_conversation_messages_read(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.mark_conversation_messages_read(uuid) FROM anon;
 GRANT EXECUTE ON FUNCTION public.mark_conversation_messages_read(uuid) TO authenticated;
+
+-- Revoke all table access; grant only what authenticated needs via RLS
+REVOKE ALL ON TABLE public.conversations, public.messages FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public.conversations TO authenticated;
+GRANT SELECT, INSERT ON TABLE public.messages TO authenticated;
 
 -- 8. Realtime: enable replication for realtime subscriptions
 ALTER PUBLICATION supabase_realtime ADD TABLE public.conversations;
