@@ -60,7 +60,7 @@ export default function TenantMessagesScreen() {
   const role = (profile?.role as "owner" | "tenant") ?? "tenant";
 
   const loadAnnouncements = useCallback(async (buildingId?: string | null) => {
-    const bid = buildingId ?? building?.id;
+    const bid = buildingId === undefined ? building?.id : buildingId;
     if (!bid) {
       setAnnouncements([]);
       return;
