@@ -19,9 +19,12 @@ export default function OwnerMessagesScreen() {
   const [selected, setSelected] = useState<ConversationWithLastMessage | null>(null);
   const [threadOpen, setThreadOpen] = useState(false);
   const conversationsInitialized = useRef(false);
+  const loadConversationsInFlight = useRef(false);
 
   const loadConversations = useCallback(async () => {
     if (!user) return;
+    if (loadConversationsInFlight.current) return;
+    loadConversationsInFlight.current = true;
     setLoading(true);
     try {
       const role = (profile?.role as "owner" | "tenant") ?? "owner";
@@ -51,6 +54,7 @@ export default function OwnerMessagesScreen() {
       if (__DEV__) console.warn(e);
       Alert.alert("Messages", "Failed to load conversations.");
     } finally {
+      loadConversationsInFlight.current = false;
       setLoading(false);
       setRefreshing(false);
     }
