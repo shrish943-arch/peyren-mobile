@@ -83,6 +83,15 @@ export default function ResetPasswordScreen() {
       // Check the URL from useLinkingURL (app already open).
       processUrl(url);
 
+      // Remove the stored URL after any successful read so an old link is never reused.
+      if (processed) {
+        try {
+          await AsyncStorage.removeItem(RESET_PASSWORD_URL_KEY);
+        } catch {
+          // Ignore storage errors.
+        }
+      }
+
       // Also check the URL stored by +native-intent.tsx (app was closed).
       if (!processed && !cancelled) {
         try {

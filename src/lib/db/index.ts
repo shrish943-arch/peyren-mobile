@@ -906,34 +906,41 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
   const convs = conversations as unknown as Conversation[];
   const convIds = convs.map((c) => c.id);
 
-  // Fetch latest message per conversation (ordered desc; first per conversation_id wins client-side).
-  // Only select the columns needed for the preview, not the full message payload.
-  const { data: messages } = await supabase
-    .from("messages")
-    .select("id, conversation_id, sender_id, content, created_at, read_at")
-    .in("conversation_id", convIds)
-    .order("created_at", { ascending: false });
+  // For each conversation, in parallel: fetch only the latest message and the unread count.
+  const latestAndUnread = await Promise.all(
+    convIds.map(async (convId) => {
+      const [latestRes, unreadRes] = await Promise.all([
+        supabase
+          .from("messages")
+          .select("id, conversation_id, sender_id, content, created_at, read_at")
+          .eq("conversation_id", convId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .single(),
+        supabase
+          .from("messages")
+          .select("id", { count: "exact", head: true })
+          .eq("conversation_id", convId)
+          .is("read_at", null)
+          .neq("sender_id", userId),
+      ]);
 
-  const allMsgs = (messages ?? []) as DbMessage[];
-  const lastByConv = new Map<string, DbMessage>();
-  for (const m of allMsgs) {
-    if (!lastByConv.has(m.conversation_id)) lastByConv.set(m.conversation_id, m);
-  }
+      if (latestRes.error) throw latestRes.error;
+      if (unreadRes.error) throw unreadRes.error;
 
-  // Unread counts: count incoming unread messages per conversation, filtered at the DB level.
-  // Only conversation_id is selected to minimize data transfer.
-  const { data: unreadRows, error: unreadError } = await supabase
-    .from("messages")
-    .select("conversation_id")
-    .in("conversation_id", convIds)
-    .is("read_at", null)
-    .neq("sender_id", userId);
+      return {
+        convId,
+        latest: (latestRes.data ?? null) as DbMessage | null,
+        unreadCount: unreadRes.count ?? 0,
+      };
+    }),
+  );
 
-  if (unreadError) throw unreadError;
-
+  const lastByConv = new Map<string, DbMessage | null>();
   const unreadByConv = new Map<string, number>();
-  for (const u of (unreadRows ?? [])) {
-    unreadByConv.set(u.conversation_id, (unreadByConv.get(u.conversation_id) ?? 0) + 1);
+  for (const r of latestAndUnread) {
+    lastByConv.set(r.convId, r.latest);
+    unreadByConv.set(r.convId, r.unreadCount);
   }
 
   // Resolve participant names, building names, flat numbers
