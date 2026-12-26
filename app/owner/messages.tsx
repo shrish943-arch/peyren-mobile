@@ -12,13 +12,18 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { ChevronRight, MessageCircle, Send, Headphones, Plus } from "lucide-react-native";
+import { ChevronRight, MessageCircle, Send, Headphones, Plus, Trash2 } from "lucide-react-native";
 import { ClayBadge, ClayCard, ClaySurface, ScreenTitle, EmptyState } from "@/components/clay/clay";
 import { Screen, TopBar } from "@/components/clay/shell";
 import type { Announcement, DisputeWithLastMessage, HelpSessionWithLastMessage } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import * as db from "@/lib/db";
+import {
+  useAnnouncementsRealtime,
+  useDisputesRealtime,
+  useDisputeMessagesRealtime,
+} from "@/lib/chat-realtime";
 
 type Section = "announcements" | "disputes" | "help";
 
@@ -36,6 +41,7 @@ export default function OwnerMessagesScreen() {
   const [showBuildingPicker, setShowBuildingPicker] = useState(false);
   const [announceDraft, setAnnounceDraft] = useState("");
   const [announceSending, setAnnounceSending] = useState(false);
+  const [deletingAnnouncementId, setDeletingAnnouncementId] = useState<string | null>(null);
 
   // Disputes state
   const [disputes, setDisputes] = useState<DisputeWithLastMessage[]>([]);
@@ -96,6 +102,27 @@ export default function OwnerMessagesScreen() {
     setHelpSessions(rows);
   }, [user, role]);
 
+  // Realtime: announcements for the selected building
+  useAnnouncementsRealtime(
+    selectedBuilding,
+    useCallback(() => {
+      loadAnnouncements();
+    }, [loadAnnouncements]),
+  );
+
+  // Realtime: disputes for this owner
+  useDisputesRealtime(
+    user?.id ?? null,
+    "owner",
+    user?.id ?? null,
+    useCallback(() => {
+      loadDisputes();
+    }, [loadDisputes]),
+    useCallback(() => {
+      loadDisputes();
+    }, [loadDisputes]),
+  );
+
   useEffect(() => {
     loadAll();
   }, [loadAll]);
@@ -111,6 +138,13 @@ export default function OwnerMessagesScreen() {
       });
     }
   }, [role, user]);
+
+  // Reload announcements whenever the selected building changes
+  useEffect(() => {
+    if (role === "owner" && selectedBuilding) {
+      loadAnnouncements();
+    }
+  }, [role, selectedBuilding, loadAnnouncements]);
 
   const unreadTotal = useMemo(
     () =>
@@ -213,7 +247,21 @@ export default function OwnerMessagesScreen() {
                       <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>{item.content}</Text>
                       <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground, marginTop: 4 }}>{new Date(item.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</Text>
                     </View>
-                    <ChevronRight size={16} color={colors.mutedForeground} />
+                    <Pressable
+                      onPress={() => {
+                        Alert.alert(
+                          "Delete announcement?",
+                          "This announcement will be removed permanently and cannot be undone.",
+                          [
+                            { text: "Cancel", style: "cancel" },
+                            { text: "Delete", style: "destructive", onPress: () => deleteAnnouncement(item.id) },
+                          ]
+                        );
+                      }}
+                      disabled={deletingAnnouncementId === item.id}
+                    >
+                      <Trash2 size={16} color={colors.mutedForeground} />
+                    </Pressable>
                   </ClayCard>
                 </Pressable>
               )}
@@ -246,10 +294,23 @@ export default function OwnerMessagesScreen() {
       });
       setAnnounceDraft("");
       await loadAnnouncements();
-    } catch (e) {
-      Alert.alert("Announcement", "Failed to send announcement.");
+    } catch (e: any) {
+      Alert.alert("Announcement", e.message ?? "Failed to send announcement.");
     } finally {
       setAnnounceSending(false);
+    }
+  };
+
+  const deleteAnnouncement = async (announcementId: string) => {
+    if (!user) return;
+    setDeletingAnnouncementId(announcementId);
+    try {
+      await db.deleteAnnouncement(announcementId, user.id);
+      await loadAnnouncements();
+    } catch (e: any) {
+      Alert.alert("Announcement", e.message ?? "Failed to delete announcement.");
+    } finally {
+      setDeletingAnnouncementId(null);
     }
   };
 
@@ -271,9 +332,6 @@ export default function OwnerMessagesScreen() {
     try {
       const created = await db.createDispute({
         tenancyId: t.id,
-        buildingId: t.building_id,
-        ownerId: user.id,
-        tenantId: t.tenant_id,
         title: startDisputeTitle.trim(),
       });
       const tenantRow = tenantsForDispute.find((x) => x.id === t.tenant_id);
@@ -287,8 +345,8 @@ export default function OwnerMessagesScreen() {
         unread_count: 0,
       } as DisputeWithLastMessage);
       await loadDisputes();
-    } catch (e) {
-      Alert.alert("Dispute", "Failed to start dispute.");
+    } catch (e: any) {
+      Alert.alert("Dispute", e.message ?? "Failed to start dispute.");
     } finally {
       setDisputeSending(false);
     }
@@ -561,6 +619,17 @@ function DisputeThread({ dispute, onMessageSent, onClose }: { dispute: DisputeWi
     loadMessages();
   }, [loadMessages]);
 
+  // Realtime: new dispute messages for this thread
+  useDisputeMessagesRealtime(
+    dispute.id,
+    useCallback((msg: any) => {
+      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+    }, []),
+    useCallback((msg: any) => {
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
+    }, []),
+  );
+
   const onSend = async () => {
     if (!draft.trim() || !user || sending) return;
     const content = draft.trim();
@@ -594,35 +663,47 @@ function DisputeThread({ dispute, onMessageSent, onClose }: { dispute: DisputeWi
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <TopBar title={dispute.other_participant_name} subtitle={`${dispute.building_name}${dispute.flat_number ? ` · Flat ${dispute.flat_number}` : ""}`} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
-        {loading ? (
-          <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}><ActivityIndicator color={colors.primary} /></View>
-        ) : messages.length === 0 ? (
-          <EmptyState icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Send size={24} color={colors.mutedForeground} /></ClaySurface>} title="No messages yet" body={`Start a dispute with ${dispute.other_participant_name}.`} />
-        ) : (
-          <FlatList
-            data={messages}
-            renderItem={({ item }: { item: any }) => {
-              const mine = item.sender_id === user?.id;
-              return (
-                <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
-                  <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
-                    <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
-                      {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                      {item.is_read && !mine ? "  ✓" : ""}
-                    </Text>
-                  </ClaySurface>
-                </View>
-              );
-            }}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={{ paddingBottom: 100 }}
-            showsVerticalScrollIndicator={true}
-          />
-        )}
-      </ScrollView>
+      <FlatList
+        data={messages}
+        ListHeaderComponent={
+          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
+            <TopBar title={dispute.other_participant_name} subtitle={`${dispute.building_name}${dispute.flat_number ? ` · Flat ${dispute.flat_number}` : ""}`} />
+            {loading && (
+              <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+                <ActivityIndicator color={colors.primary} />
+              </View>
+            )}
+          </View>
+        }
+        ListEmptyComponent={
+          !loading ? (
+            <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
+              <EmptyState
+                icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Send size={24} color={colors.mutedForeground} /></ClaySurface>}
+                title="No messages yet"
+                body={`Start a dispute with ${dispute.other_participant_name}.`}
+              />
+            </View>
+          ) : null
+        }
+        renderItem={({ item }: { item: any }) => {
+          const mine = item.sender_id === user?.id;
+          return (
+            <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
+              <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
+                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
+                <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
+                  {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                  {item.is_read && !mine ? "  ✓" : ""}
+                </Text>
+              </ClaySurface>
+            </View>
+          );
+        }}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ paddingBottom: 100 }}
+        showsVerticalScrollIndicator={true}
+      />
       <View style={{ position: "absolute", left: 16, right: 16, bottom: 24 }}>
         <ClaySurface radius={999} style={{ flexDirection: "row", alignItems: "center", padding: 8, paddingLeft: 14 }}>
           <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={onSend} editable={!sending} placeholder="Write a message…" placeholderTextColor={colors.mutedForeground} style={{ flex: 1, fontFamily: "Nunito_500Medium", color: colors.foreground }} />
@@ -719,35 +800,36 @@ function HelpThread({ session, onMessageSent, onClose, ending, setEnding }: { se
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <TopBar title={session.other_participant_name} subtitle={`${session.building_name}${session.flat_number ? ` · Flat ${session.flat_number}` : ""}`} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
-        {loading ? (
-          <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}><ActivityIndicator color={colors.primary} /></View>
-        ) : messages.length === 0 ? (
-          <EmptyState icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Headphones size={24} color={colors.mutedForeground} /></ClaySurface>} title="No messages yet" body={`Start a help conversation with ${session.other_participant_name}.`} />
-        ) : (
-          <FlatList
-            data={messages}
-            renderItem={({ item }: { item: any }) => {
-              const mine = item.sender_id === user?.id;
-              return (
-                <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
-                  <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
-                    <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
-                      {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                      {item.is_read && !mine ? "  ✓" : ""}
-                    </Text>
-                  </ClaySurface>
-                </View>
-              );
-            }}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={{ paddingBottom: 100 }}
-            showsVerticalScrollIndicator={true}
-          />
-        )}
-      </ScrollView>
+      <FlatList
+        data={messages}
+        ListHeaderComponent={
+          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
+            <TopBar title={session.other_participant_name} subtitle={`${session.building_name}${session.flat_number ? ` · Flat ${session.flat_number}` : ""}`} />
+          </View>
+        }
+        ListEmptyComponent={
+          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
+            <EmptyState icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Headphones size={24} color={colors.mutedForeground} /></ClaySurface>} title="No messages yet" body={`Start a help conversation with ${session.other_participant_name}.`} />
+          </View>
+        }
+        renderItem={({ item }: { item: any }) => {
+          const mine = item.sender_id === user?.id;
+          return (
+            <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
+              <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
+                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
+                <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
+                  {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                  {item.is_read && !mine ? "  ✓" : ""}
+                </Text>
+              </ClaySurface>
+            </View>
+          );
+        }}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ paddingBottom: 100 }}
+        showsVerticalScrollIndicator={true}
+      />
       <View style={{ position: "absolute", left: 16, right: 16, bottom: 24 }}>
         <ClaySurface radius={999} style={{ flexDirection: "row", alignItems: "center", padding: 8, paddingLeft: 14 }}>
           <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={onSend} editable={!sending && !ending} placeholder="Write a message…" placeholderTextColor={colors.mutedForeground} style={{ flex: 1, fontFamily: "Nunito_500Medium", color: colors.foreground }} />

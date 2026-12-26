@@ -108,3 +108,156 @@ export function useUserConversationsRealtime(
     };
   }, [userId, conversationIds]);
 }
+
+// ── Announcements Realtime ──────────────────────────────────────
+
+type AnnouncementInsertHandler = (announcement: any) => void;
+
+/** Subscribe to new announcements for a specific building. */
+export function useAnnouncementsRealtime(
+  buildingId: string | null,
+  onAnnouncementInsert: AnnouncementInsertHandler,
+) {
+  const handlerRef = useRef(onAnnouncementInsert);
+  handlerRef.current = onAnnouncementInsert;
+
+  useEffect(() => {
+    if (!buildingId) return;
+
+    const channel = supabase
+      .channel(`realtime:announcements:building:${buildingId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "announcements",
+          filter: `building_id=eq.${buildingId}`,
+        },
+        (payload) => {
+          handlerRef.current(payload.new);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [buildingId]);
+}
+
+// ── Disputes Realtime ───────────────────────────────────────────
+
+type DisputeInsertHandler = (dispute: any) => void;
+type DisputeUpdateHandler = (dispute: any) => void;
+
+/**
+ * Subscribe to dispute inserts/updates for a user.
+ * For owners, participantId is the owner's auth user ID (filter by owner_id).
+ * For tenants, participantId is the tenant record ID (filter by tenant_id).
+ */
+export function useDisputesRealtime(
+  userId: string | null,
+  role: "owner" | "tenant",
+  participantId: string | null,
+  onDisputeInsert: DisputeInsertHandler,
+  onDisputeUpdate: DisputeUpdateHandler,
+) {
+  const insertRef = useRef(onDisputeInsert);
+  const updateRef = useRef(onDisputeUpdate);
+  insertRef.current = onDisputeInsert;
+  updateRef.current = onDisputeUpdate;
+
+  useEffect(() => {
+    if (!userId || !participantId) return;
+
+    const filterColumn = role === "owner" ? "owner_id" : "tenant_id";
+
+    const channel = supabase
+      .channel(`realtime:disputes:user:${userId}:${role}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "disputes",
+          filter: `${filterColumn}=eq.${participantId}`,
+        },
+        (payload) => {
+          insertRef.current(payload.new);
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "disputes",
+          filter: `${filterColumn}=eq.${participantId}`,
+        },
+        (payload) => {
+          updateRef.current(payload.new);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [userId, role, participantId]);
+}
+
+// ── Dispute Messages Realtime ───────────────────────────────────
+
+type DisputeMessageInsertHandler = (message: any) => void;
+type DisputeMessageUpdateHandler = (message: any) => void;
+
+/** Subscribe to new messages and read-receipt updates for a single dispute. */
+export function useDisputeMessagesRealtime(
+  disputeId: string | null,
+  onMessageInsert: DisputeMessageInsertHandler,
+  onMessageUpdate: DisputeMessageUpdateHandler,
+) {
+  const insertRef = useRef(onMessageInsert);
+  const updateRef = useRef(onMessageUpdate);
+  insertRef.current = onMessageInsert;
+  updateRef.current = onMessageUpdate;
+
+  useEffect(() => {
+    if (!disputeId) return;
+
+    const channel = supabase
+      .channel(`realtime:dispute:${disputeId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "dispute_messages",
+          filter: `dispute_id=eq.${disputeId}`,
+        },
+        (payload) => {
+          const msg = payload.new as any;
+          insertRef.current(msg);
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "dispute_messages",
+          filter: `dispute_id=eq.${disputeId}`,
+        },
+        (payload) => {
+          const msg = payload.new as any;
+          updateRef.current(msg);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [disputeId]);
+}

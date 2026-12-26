@@ -1451,6 +1451,16 @@ export async function createAnnouncement(input: {
   return data as Announcement;
 }
 
+/** Delete an announcement. Only the owner who owns the announcement may delete it. */
+export async function deleteAnnouncement(announcementId: string, ownerId: string): Promise<void> {
+  const { error } = await supabase
+    .from("announcements")
+    .delete()
+    .eq("id", announcementId)
+    .eq("owner_id", ownerId);
+  if (error) throw error;
+}
+
 // ── Disputes ───────────────────────────────────────────────
 
 /** List disputes for the signed-in user (owner or tenant), with last message and unread count.
@@ -1625,29 +1635,21 @@ export async function markDisputeMessagesRead(disputeId: string, userId: string)
   if (error) throw error;
 }
 
-/** Create a dispute for a tenancy. */
+/** Create a dispute for a tenancy with server-side authorization.
+ * The caller must be a participant in the tenancy (building owner or tenant).
+ * Participant IDs are resolved server-side; never trusted from the client. */
 export async function createDispute(input: {
   tenancyId: string;
-  buildingId: string;
-  ownerId: string;
-  tenantId: string;
   title: string;
 }): Promise<Dispute> {
   const titleTrimmed = input.title.trim();
   if (!titleTrimmed) throw new Error("Title cannot be empty");
   if (titleTrimmed.length > 200) throw new Error("Title too long");
 
-  const { data, error } = await supabase
-    .from("disputes")
-    .insert({
-      tenancy_id: input.tenancyId,
-      building_id: input.buildingId,
-      owner_id: input.ownerId,
-      tenant_id: input.tenantId,
-      title: titleTrimmed,
-    })
-    .select("*")
-    .single();
+  const { data, error } = await supabase.rpc("create_dispute", {
+    p_tenancy_id: input.tenancyId,
+    p_title: titleTrimmed,
+  });
   if (error) throw error;
   return data as Dispute;
 }

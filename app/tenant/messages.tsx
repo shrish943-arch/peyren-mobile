@@ -19,6 +19,11 @@ import type { Announcement, DisputeWithLastMessage, HelpSessionWithLastMessage }
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import * as db from "@/lib/db";
+import {
+  useAnnouncementsRealtime,
+  useDisputesRealtime,
+  useDisputeMessagesRealtime,
+} from "@/lib/chat-realtime";
 
 type Section = "announcements" | "disputes" | "help";
 
@@ -98,6 +103,27 @@ export default function TenantMessagesScreen() {
     setHelpSessions(rows);
   }, [user, role]);
 
+  // Realtime: announcements for the tenant's building
+  useAnnouncementsRealtime(
+    building?.id ?? null,
+    useCallback(() => {
+      loadAnnouncements();
+    }, [loadAnnouncements]),
+  );
+
+  // Realtime: disputes for this tenant (participantId is the tenant record ID)
+  useDisputesRealtime(
+    user?.id ?? null,
+    "tenant",
+    tenant?.id ?? null,
+    useCallback(() => {
+      loadDisputes();
+    }, [loadDisputes]),
+    useCallback(() => {
+      loadDisputes();
+    }, [loadDisputes]),
+  );
+
   const handleStartDispute = async () => {
     if (!user || !tenant || !tenancy || !building || !startDisputeTitle.trim() || disputeSending) return;
     setStartDisputeOpen(false);
@@ -106,9 +132,6 @@ export default function TenantMessagesScreen() {
     try {
       const created = await db.createDispute({
         tenancyId: tenancy.id,
-        buildingId: tenancy.building_id,
-        ownerId: building.owner_id ?? "",
-        tenantId: tenant.id,
         title: startDisputeTitle.trim(),
       });
       setDisputeOpen({
@@ -121,8 +144,8 @@ export default function TenantMessagesScreen() {
         unread_count: 0,
       } as DisputeWithLastMessage);
       await loadDisputes();
-    } catch (e) {
-      Alert.alert("Dispute", "Failed to start dispute.");
+    } catch (e: any) {
+      Alert.alert("Dispute", e.message ?? "Failed to start dispute.");
     } finally {
       setDisputeSending(false);
     }
@@ -193,6 +216,14 @@ export default function TenantMessagesScreen() {
               body="You need an active tenancy to view building announcements."
             />
           </View>
+        ) : announcements.length === 0 ? (
+          <View style={{ paddingHorizontal: 20, paddingVertical: 40, alignItems: "center" }}>
+            <EmptyState
+              icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><MessageCircle size={24} color={colors.mutedForeground} /></ClaySurface>}
+              title="No announcements yet"
+              body="No announcements for your building at this time."
+            />
+          </View>
         ) : (
           <FlatList
             data={announcements}
@@ -211,7 +242,6 @@ export default function TenantMessagesScreen() {
                     <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>{item.content}</Text>
                     <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground, marginTop: 4 }}>{new Date(item.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</Text>
                   </View>
-                  <ChevronRight size={16} color={colors.mutedForeground} />
                 </ClayCard>
               </Pressable>
             )}
@@ -471,6 +501,17 @@ function DisputeThread({ dispute, onMessageSent, onClose }: { dispute: DisputeWi
     loadMessages();
   }, [loadMessages]);
 
+  // Realtime: new dispute messages for this thread
+  useDisputeMessagesRealtime(
+    dispute.id,
+    useCallback((msg: any) => {
+      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+    }, []),
+    useCallback((msg: any) => {
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
+    }, []),
+  );
+
   const onSend = async () => {
     if (!draft.trim() || !user || sending) return;
     const content = draft.trim();
@@ -504,35 +545,47 @@ function DisputeThread({ dispute, onMessageSent, onClose }: { dispute: DisputeWi
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <TopBar title={dispute.other_participant_name} subtitle={`${dispute.building_name}${dispute.flat_number ? ` · Flat ${dispute.flat_number}` : ""}`} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
-        {loading ? (
-          <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}><ActivityIndicator color={colors.primary} /></View>
-        ) : messages.length === 0 ? (
-          <EmptyState icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Send size={24} color={colors.mutedForeground} /></ClaySurface>} title="No messages yet" body={`Start a dispute with ${dispute.other_participant_name}.`} />
-        ) : (
-          <FlatList
-            data={messages}
-            renderItem={({ item }: { item: any }) => {
-              const mine = item.sender_id === user?.id;
-              return (
-                <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
-                  <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
-                    <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
-                      {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                      {item.is_read && !mine ? "  ✓" : ""}
-                    </Text>
-                  </ClaySurface>
-                </View>
-              );
-            }}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={{ paddingBottom: 100 }}
-            showsVerticalScrollIndicator={true}
-          />
-        )}
-      </ScrollView>
+      <FlatList
+        data={messages}
+        ListHeaderComponent={
+          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
+            <TopBar title={dispute.other_participant_name} subtitle={`${dispute.building_name}${dispute.flat_number ? ` · Flat ${dispute.flat_number}` : ""}`} />
+            {loading && (
+              <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+                <ActivityIndicator color={colors.primary} />
+              </View>
+            )}
+          </View>
+        }
+        ListEmptyComponent={
+          !loading ? (
+            <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
+              <EmptyState
+                icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Send size={24} color={colors.mutedForeground} /></ClaySurface>}
+                title="No messages yet"
+                body={`Start a dispute with ${dispute.other_participant_name}.`}
+              />
+            </View>
+          ) : null
+        }
+        renderItem={({ item }: { item: any }) => {
+          const mine = item.sender_id === user?.id;
+          return (
+            <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
+              <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
+                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
+                <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
+                  {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                  {item.is_read && !mine ? "  ✓" : ""}
+                </Text>
+              </ClaySurface>
+            </View>
+          );
+        }}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ paddingBottom: 100 }}
+        showsVerticalScrollIndicator={true}
+      />
       <View style={{ position: "absolute", left: 16, right: 16, bottom: 24 }}>
         <ClaySurface radius={999} style={{ flexDirection: "row", alignItems: "center", padding: 8, paddingLeft: 14 }}>
           <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={onSend} editable={!sending} placeholder="Write a message…" placeholderTextColor={colors.mutedForeground} style={{ flex: 1, fontFamily: "Nunito_500Medium", color: colors.foreground }} />
@@ -629,35 +682,36 @@ function HelpThread({ session, onMessageSent, onClose, ending, setEnding }: { se
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <TopBar title={session.other_participant_name} subtitle={`${session.building_name}${session.flat_number ? ` · Flat ${session.flat_number}` : ""}`} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
-        {loading ? (
-          <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}><ActivityIndicator color={colors.primary} /></View>
-        ) : messages.length === 0 ? (
-          <EmptyState icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Headphones size={24} color={colors.mutedForeground} /></ClaySurface>} title="No messages yet" body={`Start a help conversation with ${session.other_participant_name}.`} />
-        ) : (
-          <FlatList
-            data={messages}
-            renderItem={({ item }: { item: any }) => {
-              const mine = item.sender_id === user?.id;
-              return (
-                <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
-                  <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
-                    <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
-                      {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                      {item.is_read && !mine ? "  ✓" : ""}
-                    </Text>
-                  </ClaySurface>
-                </View>
-              );
-            }}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={{ paddingBottom: 100 }}
-            showsVerticalScrollIndicator={true}
-          />
-        )}
-      </ScrollView>
+      <FlatList
+        data={messages}
+        ListHeaderComponent={
+          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
+            <TopBar title={session.other_participant_name} subtitle={`${session.building_name}${session.flat_number ? ` · Flat ${session.flat_number}` : ""}`} />
+          </View>
+        }
+        ListEmptyComponent={
+          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
+            <EmptyState icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Headphones size={24} color={colors.mutedForeground} /></ClaySurface>} title="No messages yet" body={`Start a help conversation with ${session.other_participant_name}.`} />
+          </View>
+        }
+        renderItem={({ item }: { item: any }) => {
+          const mine = item.sender_id === user?.id;
+          return (
+            <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
+              <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
+                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
+                <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
+                  {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                  {item.is_read && !mine ? "  ✓" : ""}
+                </Text>
+              </ClaySurface>
+            </View>
+          );
+        }}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ paddingBottom: 100 }}
+        showsVerticalScrollIndicator={true}
+      />
       <View style={{ position: "absolute", left: 16, right: 16, bottom: 24 }}>
         <ClaySurface radius={999} style={{ flexDirection: "row", alignItems: "center", padding: 8, paddingLeft: 14 }}>
           <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={onSend} editable={!sending && !ending} placeholder="Write a message…" placeholderTextColor={colors.mutedForeground} style={{ flex: 1, fontFamily: "Nunito_500Medium", color: colors.foreground }} />
