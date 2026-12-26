@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { usePathname, useRouter } from "expo-router";
 import { Bell, Moon, Sun } from "lucide-react-native";
@@ -7,6 +7,8 @@ import { ClaySurface, IconWell } from "@/components/clay/clay";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import { initials } from "@/lib/theme";
+import { supabase } from "@/lib/supabase";
+import * as db from "@/lib/db";
 
 export interface TabItem {
   to: string;
@@ -18,7 +20,27 @@ export interface TabItem {
 
 export function TopBar({ title, subtitle }: { title: string; subtitle?: string }) {
   const { theme, toggleTheme, colors } = useAppState();
-  const { profile } = useAuth();
+  const { profile, user } = useAuth();
+  const [hasParentUnread, setHasParentUnread] = useState(false);
+
+  useEffect(() => {
+    if (!user) { setHasParentUnread(false); return; }
+    let active = true;
+    const load = async () => {
+      const { count, error } = await supabase
+        .from("notifications")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", user.id)
+        .eq("type", "app_updates")
+        .is("read_at", null);
+      if (active && !error) setHasParentUnread((count ?? 0) > 0);
+    };
+    void load();
+    const channel = supabase.channel(`parent-notifications:${user.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${user.id}` }, () => { void load(); })
+      .subscribe();
+    return () => { active = false; void supabase.removeChannel(channel); };
+  }, [user]);
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const role = profile?.role ?? "tenant";
@@ -101,7 +123,7 @@ export function BottomDock({ items }: { items: TabItem[] }) {
                 radius={16}
                 style={styles.tab}
               >
-                <Icon size={20} color={active ? colors.primary : colors.mutedForeground} />
+                <View style={{ position: "relative" }}>\n                  <Icon size={20} color={active ? colors.primary : colors.mutedForeground} />\n                  {((role === "owner" && item.to === "/owner/requests" && hasPendingRequests) || (item.to.endsWith("/messages") && hasUnreadChat)) ? <View style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.destructive, borderWidth: 1, borderColor: colors.background }} /> : null}\n                </View>
                 <Text style={[styles.tabLabel, { color: active ? colors.primary : colors.mutedForeground }]}>
                   {item.label}
                 </Text>
