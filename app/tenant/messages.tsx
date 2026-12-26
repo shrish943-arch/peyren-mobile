@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { ChevronRight, MessageCircle, Send, Headphones, Plus } from "lucide-react-native";
+import { ChevronRight, MessageCircle, Send, Plus } from "lucide-react-native";
 import { ClayBadge, ClayCard, ClaySurface, ScreenTitle, EmptyState } from "@/components/clay/clay";
 import { Screen, TopBar } from "@/components/clay/shell";
 import type { Announcement, DisputeWithLastMessage, HelpSessionWithLastMessage } from "@/data/types";
@@ -25,7 +25,7 @@ import {
   useDisputeMessagesRealtime,
 } from "@/lib/chat-realtime";
 
-type Section = "announcements" | "disputes" | "help";
+type Section = "announcements" | "disputes";
 
 export default function TenantMessagesScreen() {
   const { colors } = useAppState();
@@ -50,13 +50,6 @@ export default function TenantMessagesScreen() {
   const [startDisputeOpen, setStartDisputeOpen] = useState(false);
   const [startDisputeTitle, setStartDisputeTitle] = useState("");
 
-  // Help state
-  const [helpSessions, setHelpSessions] = useState<HelpSessionWithLastMessage[]>([]);
-  const [helpOpen, setHelpOpen] = useState<HelpSessionWithLastMessage | null>(null);
-  const [helpDraft, setHelpDraft] = useState("");
-  const [helpSending, setHelpSending] = useState(false);
-  const [helpEnding, setHelpEnding] = useState(false);
-
   const role = (profile?.role as "owner" | "tenant") ?? "tenant";
 
   const loadAnnouncements = useCallback(async (buildingId?: string | null) => {
@@ -73,12 +66,6 @@ export default function TenantMessagesScreen() {
     if (!user) return;
     const rows = await db.listDisputesForUser(user.id, role);
     setDisputes(rows);
-  }, [user, role]);
-
-  const loadHelpSessions = useCallback(async () => {
-    if (!user) return;
-    const rows = await db.listHelpSessionsForUser(user.id, role);
-    setHelpSessions(rows);
   }, [user, role]);
 
   const loadAll = useCallback(async () => {
@@ -105,12 +92,12 @@ export default function TenantMessagesScreen() {
         setAnnouncements([]);
       }
 
-      await Promise.all([loadDisputes(), loadHelpSessions()]);
+      await loadDisputes();
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user, role, loadAnnouncements, loadDisputes, loadHelpSessions]);
+  }, [user, role, loadAnnouncements, loadDisputes]);
 
   // Realtime: announcements for the tenant's building
   useAnnouncementsRealtime(
@@ -165,23 +152,20 @@ export default function TenantMessagesScreen() {
   }, [loadAll]);
 
   const unreadTotal = useMemo(
-    () =>
-      disputes.reduce((s, d) => s + d.unread_count, 0) +
-      helpSessions.reduce((s, h) => s + h.unread_count, 0),
-    [disputes, helpSessions],
+    () => disputes.reduce((s, d) => s + d.unread_count, 0),
+    [disputes],
   );
 
   const tabLabels: Record<Section, string> = {
     announcements: "Announcements",
     disputes: "Disputes",
-    help: "Help",
   };
 
   const renderSectionHeader = () => {
-    const tabs = ["announcements", "disputes", "help"] as Section[];
+    const tabs = ["announcements", "disputes"] as Section[];
     return (
       <View style={{ paddingHorizontal: 20, paddingVertical: 12 }}>
-        <TopBar title="Communication" subtitle="Announcements · Disputes · Help" />
+        <TopBar title="Communication" subtitle="Announcements · Disputes" />
         <ScreenTitle title="Communication" subtitle="Choose a section below" />
         {unreadTotal > 0 && <ClayBadge tone="accent">{unreadTotal} unread</ClayBadge>}
         <View style={{ flexDirection: "row", gap: 8, marginTop: 12, marginBottom: 16 }}>
@@ -346,74 +330,6 @@ export default function TenantMessagesScreen() {
     );
   };
 
-  // ============ HELP SECTION ============
-  const renderHelp = () => {
-    return (
-      <View style={{ paddingHorizontal: 20, paddingBottom: 100 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-          <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 16, color: colors.foreground }}>Help</Text>
-        </View>
-
-        {!tenant || !tenancy ? (
-          <View style={{ paddingVertical: 40, alignItems: "center" }}>
-            <EmptyState
-              icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><ChevronRight size={24} color={colors.mutedForeground} /></ClaySurface>}
-              title="No active tenancy"
-              body="You need an active tenancy to start a help session."
-            />
-          </View>
-        ) : (
-          <FlatList
-            data={helpSessions}
-            keyExtractor={(item) => item.id}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={loadAll} colors={[colors.primary]} />
-            }
-            renderItem={({ item }) => (
-              <Pressable onPress={() => setHelpOpen(item)} style={{ paddingHorizontal: 4, paddingVertical: 8 }}>
-                <ClayCard style={{ flexDirection: "row", alignItems: "center", gap: 12, width: "100%" }}>
-                  <ClaySurface surface="accent" radius={16} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-                    <Headphones size={20} color={colors.accentForeground} />
-                  </ClaySurface>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{item.other_participant_name}</Text>
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
-                      {item.building_name}{item.flat_number ? ` · Flat ${item.flat_number}` : ""}
-                    </Text>
-                  </View>
-                  <View style={{ gap: 4 }}>
-                    {item.last_message ? (
-                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.foreground }}>{item.last_message.content}</Text>
-                    ) : (
-                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.mutedForeground }}>No messages yet</Text>
-                    )}
-                    {item.last_message_at ? (
-                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground }}>
-                        {new Date(item.last_message_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                      </Text>
-                    ) : null}
-                    {item.unread_count > 0 ? <ClayBadge tone="accent">{item.unread_count}</ClayBadge> : null}
-                  </View>
-                  <ChevronRight size={16} color={colors.mutedForeground} />
-                </ClayCard>
-              </Pressable>
-            )}
-            contentContainerStyle={{ paddingBottom: 20 }}
-            ListEmptyComponent={
-              <View style={{ paddingHorizontal: 20, paddingVertical: 40, alignItems: "center" }}>
-                <EmptyState
-                  icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Headphones size={24} color={colors.mutedForeground} /></ClaySurface>}
-                  title="No help sessions yet"
-                  body="Start a help session with Peyren Support."
-                />
-              </View>
-            }
-          />
-        )}
-      </View>
-    );
-  };
-
   if (loading) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background, justifyContent: "center", alignItems: "center" }}>
@@ -456,22 +372,13 @@ export default function TenantMessagesScreen() {
 
       {section === "announcements" && renderAnnouncements()}
       {section === "disputes" && renderDisputes()}
-      {section === "help" && renderHelp()}
 
       {disputeOpen && (
         <DisputeThread
           dispute={disputeOpen}
           onMessageSent={loadDisputes}
           onClose={() => setDisputeOpen(null)}
-        />
-      )}
-      {helpOpen && (
-        <HelpThread
-          session={helpOpen}
-          onMessageSent={loadHelpSessions}
-          onClose={() => setHelpOpen(null)}
-          ending={helpEnding}
-          setEnding={setHelpEnding}
+          setDisputeOpen={setDisputeOpen}
         />
       )}
     </View>
@@ -479,13 +386,14 @@ export default function TenantMessagesScreen() {
 }
 
 // ============ DISPUTE THREAD COMPONENT ============
-function DisputeThread({ dispute, onMessageSent, onClose }: { dispute: DisputeWithLastMessage; onMessageSent: () => void; onClose: () => void }) {
+function DisputeThread({ dispute, onMessageSent, onClose, setDisputeOpen }: { dispute: DisputeWithLastMessage; onMessageSent: () => void; onClose: () => void; setDisputeOpen: (d: DisputeWithLastMessage | null) => void }) {
   const { colors } = useAppState();
   const { user, profile } = useAuth();
   const [messages, setMessages] = useState<any[]>([]);
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [closing, setClosing] = useState(false);
 
   const loadMessages = useCallback(async () => {
     if (!user) return;
@@ -553,6 +461,29 @@ function DisputeThread({ dispute, onMessageSent, onClose }: { dispute: DisputeWi
     onMarkRead();
   }, [onMarkRead]);
 
+  const handleCloseDispute = async () => {
+    Alert.alert(
+      "Close dispute?",
+      "This dispute will be marked closed. The conversation history will remain available, and a new dispute can be started later.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Close", style: "destructive", onPress: async () => {
+          setClosing(true);
+          try {
+            const updated = await db.closeDispute(dispute.id);
+            onMessageSent();
+            setDisputeOpen(updated as DisputeWithLastMessage);
+            Alert.alert("Dispute closed", "The dispute has been marked closed. The conversation history remains available.");
+          } catch (e: any) {
+            Alert.alert("Close failed", e.message ?? "Could not close dispute. Please try again.");
+          } finally {
+            setClosing(false);
+          }
+        }},
+      ]
+    );
+  };
+
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <FlatList
@@ -560,6 +491,13 @@ function DisputeThread({ dispute, onMessageSent, onClose }: { dispute: DisputeWi
         ListHeaderComponent={
           <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
             <TopBar title={dispute.other_participant_name} subtitle={`${dispute.building_name}${dispute.flat_number ? ` · Flat ${dispute.flat_number}` : ""}`} />
+            <Pressable
+              onPress={handleCloseDispute}
+              disabled={dispute.status === "closed" || closing}
+              style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: colors.border }}
+            >
+              <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.destructive, fontSize: 12 }}>Close Dispute</Text>
+            </Pressable>
             {loading && (
               <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
                 <ActivityIndicator color={colors.primary} />
@@ -606,135 +544,6 @@ function DisputeThread({ dispute, onMessageSent, onClose }: { dispute: DisputeWi
           </Pressable>
         </ClaySurface>
       </View>
-    </KeyboardAvoidingView>
-  );
-}
-
-// ============ HELP THREAD COMPONENT ============
-function HelpThread({ session, onMessageSent, onClose, ending, setEnding }: { session: HelpSessionWithLastMessage; onMessageSent: () => void; onClose: () => void; ending: boolean; setEnding: (v: boolean) => void }) {
-  const { colors } = useAppState();
-  const { user, profile } = useAuth();
-  const [messages, setMessages] = useState<any[]>([]);
-  const [draft, setDraft] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-
-  const loadMessages = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      const rows = await db.listHelpMessages(session.id, { pageSize: 50 });
-      const mine = user.id;
-      const mapped = rows.map((m) => ({
-        ...m,
-        sender_name: m.sender_id === mine ? (profile?.full_name || (user.role === "owner" ? "Owner" : "Tenant")) : "",
-        is_read: !!m.read_at,
-      }));
-      setMessages(mapped);
-    } catch (e) {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
-  }, [session.id, user, profile?.full_name, user?.role]);
-
-  useEffect(() => {
-    loadMessages();
-  }, [loadMessages]);
-
-  const onSend = async () => {
-    if (!draft.trim() || !user || sending) return;
-    const content = draft.trim();
-    setDraft("");
-    setSending(true);
-    try {
-      const sent = await db.sendHelpMessage({
-        sessionId: session.id,
-        senderId: user.id,
-        senderName: profile?.full_name || (user.role === "owner" ? "Owner" : "Tenant"),
-        content,
-      });
-      setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
-      onMessageSent();
-    } catch (e) {
-      setDraft(content);
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const onMarkRead = useCallback(async () => {
-    if (!user) return;
-    await db.markHelpMessagesRead(session.id, user.id);
-    setMessages((prev) => prev.map((m) => (m.sender_id !== user.id ? { ...m, is_read: true } : m)));
-  }, [session.id, user]);
-
-  useEffect(() => {
-    onMarkRead();
-  }, [onMarkRead]);
-
-  const onEndSession = async () => {
-    await Alert.alert("End help session?", "This will delete all messages and attachments in this session. This cannot be undone.", [
-      { text: "Cancel", style: "cancel" },
-      { text: "End Session", style: "destructive", onPress: async () => {
-        setEnding(true);
-        try {
-          await db.endHelpSession(session.id);
-          onClose();
-        } catch (e) {
-          Alert.alert("Help", "Failed to end session.");
-        } finally {
-          setEnding(false);
-        }
-      }},
-    ]);
-  };
-
-  return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <FlatList
-        data={messages}
-        ListHeaderComponent={
-          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8 }}>
-            <TopBar title={session.other_participant_name} subtitle={`${session.building_name}${session.flat_number ? ` · Flat ${session.flat_number}` : ""}`} />
-          </View>
-        }
-        ListEmptyComponent={
-          <View style={{ paddingHorizontal: 16, paddingTop: 8, gap: 8, paddingBottom: 120 }}>
-            <EmptyState icon={<ClaySurface surface="inset" radius={999} style={{ width: 64, height: 64, alignItems: "center", justifyContent: "center" }}><Headphones size={24} color={colors.mutedForeground} /></ClaySurface>} title="No messages yet" body={`Start a help conversation with ${session.other_participant_name}.`} />
-          </View>
-        }
-        renderItem={({ item }: { item: any }) => {
-          const mine = item.sender_id === user?.id;
-          return (
-            <View key={item.id} style={{ alignItems: mine ? "flex-end" : "flex-start", marginVertical: 4 }}>
-              <ClaySurface surface={mine ? "primary" : "inset"} radius={24} style={{ maxWidth: "80%", paddingHorizontal: 14, paddingVertical: 10, ...(mine ? { alignSelf: "flex-end" } : {}) }}>
-                <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 14, color: mine ? colors.primaryForeground : colors.foreground }}>{item.content}</Text>
-                <Text style={{ marginTop: 4, fontSize: 10, fontFamily: "Nunito_500Medium", color: mine ? colors.primaryForeground : colors.mutedForeground, opacity: 0.8, alignSelf: mine ? "flex-end" : "flex-start" }}>
-                  {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                  {item.is_read && !mine ? "  ✓" : ""}
-                </Text>
-              </ClaySurface>
-            </View>
-          );
-        }}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingBottom: 100 }}
-        showsVerticalScrollIndicator={true}
-      />
-      <View style={{ position: "absolute", left: 16, right: 16, bottom: 24 }}>
-        <ClaySurface radius={999} style={{ flexDirection: "row", alignItems: "center", padding: 8, paddingLeft: 14 }}>
-          <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={onSend} editable={!sending && !ending} placeholder="Write a message…" placeholderTextColor={colors.mutedForeground} style={{ flex: 1, fontFamily: "Nunito_500Medium", color: colors.foreground }} />
-          <Pressable onPress={onSend} disabled={sending || ending || !draft.trim()}>
-            <ClaySurface surface="primary" radius={999} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
-              <Send size={18} color={colors.primaryForeground} />
-            </ClaySurface>
-          </Pressable>
-        </ClaySurface>
-      </View>
-      <Pressable onPress={onEndSession} disabled={ending} style={{ marginTop: 8, alignItems: "center" }}>
-        <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.destructive }}>End Session</Text>
-      </Pressable>
     </KeyboardAvoidingView>
   );
 }

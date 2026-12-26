@@ -1662,6 +1662,15 @@ export async function createDispute(input: {
   return data as Dispute;
 }
 
+/** Close a dispute via the SECURITY DEFINER close_dispute RPC.
+ * Only the dispute's owner or linked tenant can close it. Changes status
+ * from open to closed, preserves the row and all messages. */
+export async function closeDispute(disputeId: string): Promise<Dispute> {
+  const { data, error } = await supabase.rpc("close_dispute", { p_dispute_id: disputeId });
+  if (error) throw error;
+  return data as Dispute;
+}
+
 // ── Help Sessions ──────────────────────────────────────────
 
 /** Get the active help session for a user in a building, if any. */
