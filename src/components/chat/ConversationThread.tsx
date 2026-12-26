@@ -78,9 +78,9 @@ export function ConversationThread({
   useConversationRealtime(
     conversationId,
     (msg) => {
+      const mine = msg.sender_id === user?.id;
       setMessages((prev) => {
         if (prev.some((m) => m.id === msg.id)) return prev;
-        const mine = msg.sender_id === user?.id;
         return [
           ...prev,
           {
@@ -91,6 +91,12 @@ export function ConversationThread({
         ];
       });
       atBottomRef.current = true;
+      // Mark incoming messages as read while the chat is open.
+      if (!mine && user) {
+        db.markConversationMessagesRead(conversationId, user.id).catch((e) => {
+          console.error("Failed to mark incoming messages as read:", e);
+        });
+      }
     },
     (msg) => {
       setMessages((prev) =>
@@ -176,7 +182,7 @@ export function ConversationThread({
             }}
           >
             {new Date(item.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-            {item.is_read && !mine ? "  ✓" : ""}
+            {item.is_read && mine ? "  ✓" : ""}
           </Text>
         </ClaySurface>
       </View>

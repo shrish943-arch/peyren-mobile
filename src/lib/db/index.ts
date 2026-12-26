@@ -1082,7 +1082,8 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
   });
 }
 
-/** Fetch paginated message history for a conversation. Returns DB-only message rows. */
+/** Fetch paginated message history for a conversation.
+ * Returns the NEWEST pageSize messages, ordered oldest to newest for display. */
 export async function listMessagesForConversation(
   conversationId: string,
   { pageSize = 50, before }: { pageSize?: number; before?: string },
@@ -1091,7 +1092,7 @@ export async function listMessagesForConversation(
     .from("messages")
     .select("id, conversation_id, sender_id, content, created_at, read_at")
     .eq("conversation_id", conversationId)
-    .order("created_at", { ascending: true });
+    .order("created_at", { ascending: false });
 
   if (before) {
     query = query.lt("created_at", before);
@@ -1101,7 +1102,8 @@ export async function listMessagesForConversation(
 
   const { data, error } = await query;
   if (error) throw error;
-  return (data ?? []) as DbMessage[];
+  // Reverse so the UI renders oldest to newest.
+  return ((data ?? []) as DbMessage[]).reverse();
 }
 
 /** Send a text message in a conversation. Validates content server-side via RLS. */

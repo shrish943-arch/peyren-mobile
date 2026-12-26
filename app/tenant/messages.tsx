@@ -143,6 +143,34 @@ export default function TenantMessagesScreen() {
     };
   }, [user, loadConversations]);
 
+  // Realtime: new message inserts across this tenant's conversations
+  useEffect(() => {
+    if (!user) return;
+    const channel = supabase
+      .channel(`realtime:tenant:${user.id}:messages`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "messages",
+        },
+        (payload) => {
+          const msg = payload.new as { conversation_id?: string };
+          if (!msg.conversation_id) return;
+          const convIds = conversations.map((c) => c.id);
+          if (convIds.includes(msg.conversation_id)) {
+            loadConversations();
+          }
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user, conversations]);
+
   useEffect(() => {
     loadAll();
   }, [loadAll]);
@@ -384,6 +412,7 @@ export default function TenantMessagesScreen() {
           onClose={() => {
             setConversationModalOpen(false);
             setConversationOpen(null);
+            loadConversations();
           }}
           onMessageSent={loadConversations}
         />
