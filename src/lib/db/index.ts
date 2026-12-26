@@ -916,7 +916,7 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
           .eq("conversation_id", convId)
           .order("created_at", { ascending: false })
           .limit(1)
-          .single(),
+          .maybesingle(),
         supabase
           .from("messages")
           .select("id", { count: "exact", head: true })
