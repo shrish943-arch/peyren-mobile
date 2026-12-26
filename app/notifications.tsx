@@ -50,8 +50,24 @@ export default function NotificationsScreen() {
       </View>
       <ScrollView>
         <Screen>
-          <ScreenTitle title="Recent" subtitle="0 unread" />
-          <EmptyState icon={<BellRing size={24} color={colors.mutedForeground} />} title="All quiet" body="New alerts will show up here." />
+          <ScreenTitle title="Recent" subtitle={`${unread} unread`} />
+          {loading ? (
+            <Text style={{ padding: 20, color: colors.mutedForeground }}>Loading notifications…</Text>
+          ) : items.length === 0 ? (
+            <EmptyState icon={<BellRing size={24} color={colors.mutedForeground} />} title="All quiet" body="General Peyren updates will show up here." />
+          ) : items.map((item) => (
+            <Pressable
+              key={item.id}
+              onPress={() => { if (!item.read_at) void markRead(item.id); }}
+              style={{ marginVertical: 6, padding: 16, borderRadius: 16, backgroundColor: colors.secondary, borderWidth: item.read_at ? 0 : 1, borderColor: colors.primary }}
+            >
+              <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{item.title}</Text>
+              <Text style={{ marginTop: 5, fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>{item.body}</Text>
+              <Text style={{ marginTop: 8, fontSize: 11, color: colors.mutedForeground }}>
+                {new Date(item.created_at).toLocaleString("en-IN")}{item.read_at ? " · Read" : " · Unread"}
+              </Text>
+            </Pressable>
+          ))}
         </Screen>
       </ScrollView>
     </View>
