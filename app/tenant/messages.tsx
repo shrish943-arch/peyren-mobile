@@ -59,35 +59,13 @@ export default function TenantMessagesScreen() {
 
   const role = (profile?.role as "owner" | "tenant") ?? "tenant";
 
-  const loadAll = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      // Resolve tenant and tenancy
-      const t = await db.getActiveTenantForAuth(user.id);
-      setTenant(t ? { id: t.id, full_name: t.full_name, flat_id: t.flat_id } : null);
-      if (t) {
-        const ten = await db.getActiveTenancyForTenant(t.id);
-        setTenancy(ten ? { id: ten.id, building_id: ten.building_id, flat_id: ten.flat_id } : null);
-        if (ten) {
-          const b = await db.getBuilding(ten.building_id);
-          setBuilding(b ? { id: b.id, name: b.name, owner_id: b.owner_id } : null);
-        }
-      }
-
-      await Promise.all([loadAnnouncements(), loadDisputes(), loadHelpSessions()]);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [user]);
-
-  const loadAnnouncements = useCallback(async () => {
-    if (!building?.id) {
+  const loadAnnouncements = useCallback(async (buildingId?: string | null) => {
+    const bid = buildingId ?? building?.id;
+    if (!bid) {
       setAnnouncements([]);
       return;
     }
-    const rows = await db.listAnnouncementsForBuilding(building.id);
+    const rows = await db.listAnnouncementsForBuilding(bid);
     setAnnouncements(rows);
   }, [building?.id]);
 
@@ -102,6 +80,37 @@ export default function TenantMessagesScreen() {
     const rows = await db.listHelpSessionsForUser(user.id, role);
     setHelpSessions(rows);
   }, [user, role]);
+
+  const loadAll = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      // Resolve tenant and tenancy
+      const t = await db.getActiveTenantForAuth(user.id);
+      setTenant(t ? { id: t.id, full_name: t.full_name, flat_id: t.flat_id } : null);
+      if (t) {
+        const ten = await db.getActiveTenancyForTenant(t.id);
+        setTenancy(ten ? { id: ten.id, building_id: ten.building_id, flat_id: ten.flat_id } : null);
+        if (ten) {
+          const b = await db.getBuilding(ten.building_id);
+          setBuilding(b ? { id: b.id, name: b.name, owner_id: b.owner_id } : null);
+          await loadAnnouncements(b?.id ?? null);
+        } else {
+          setBuilding(null);
+          setAnnouncements([]);
+        }
+      } else {
+        setTenancy(null);
+        setBuilding(null);
+        setAnnouncements([]);
+      }
+
+      await Promise.all([loadDisputes(), loadHelpSessions()]);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [user, role, loadAnnouncements, loadDisputes, loadHelpSessions]);
 
   // Realtime: announcements for the tenant's building
   useAnnouncementsRealtime(
@@ -526,8 +535,9 @@ function DisputeThread({ dispute, onMessageSent, onClose }: { dispute: DisputeWi
       });
       setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
       onMessageSent();
-    } catch (e) {
+    } catch (e: any) {
       setDraft(content);
+      Alert.alert("Send failed", e.message ?? "Could not send message. Please try again.");
     } finally {
       setSending(false);
     }

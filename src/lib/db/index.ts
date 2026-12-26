@@ -1490,11 +1490,13 @@ export async function listDisputesForUser(userId: string, role: "owner" | "tenan
   const disputeIds = ds.map((d) => d.id);
 
   // Fetch last message per dispute
-  const { data: messages } = await supabase
+  const { data: messages, error: messagesError } = await supabase
     .from("dispute_messages")
     .select("id, dispute_id, sender_id, content, created_at, read_at")
     .in("dispute_id", disputeIds)
     .order("created_at", { ascending: false });
+
+  if (messagesError) throw messagesError;
 
   const allMsgs = (messages ?? []) as DisputeMessage[];
   const lastByDispute = new Map<string, DisputeMessage>();
@@ -1503,11 +1505,13 @@ export async function listDisputesForUser(userId: string, role: "owner" | "tenan
   }
 
   // Unread counts: incoming messages with read_at null
-  const { data: unreadRows } = await supabase
+  const { data: unreadRows, error: unreadError } = await supabase
     .from("dispute_messages")
     .select("dispute_id, sender_id, read_at")
     .in("dispute_id", disputeIds)
     .is("read_at", null);
+
+  if (unreadError) throw unreadError;
 
   const unreadByDispute = new Map<string, number>();
   for (const u of (unreadRows ?? [])) {
@@ -1577,13 +1581,16 @@ export async function listDisputesForUser(userId: string, role: "owner" | "tenan
   });
 }
 
-/** Fetch paginated dispute message history. */
+/** Fetch paginated dispute message history.
+ * Returns the newest `pageSize` messages first, reversed into chronological order
+ * for display. Use the `before` cursor (oldest displayed message's created_at)
+ * to load older pages without duplicates or gaps. */
 export async function listDisputeMessages(disputeId: string, { pageSize = 50, before }: { pageSize?: number; before?: string }): Promise<DisputeMessage[]> {
   let query = supabase
     .from("dispute_messages")
     .select("id, dispute_id, sender_id, content, created_at, read_at")
     .eq("dispute_id", disputeId)
-    .order("created_at", { ascending: true });
+    .order("created_at", { ascending: false });
 
   if (before) {
     query = query.lt("created_at", before);
@@ -1593,7 +1600,8 @@ export async function listDisputeMessages(disputeId: string, { pageSize = 50, be
 
   const { data, error } = await query;
   if (error) throw error;
-  return (data ?? []) as DisputeMessage[];
+  // Reverse so the array is in chronological order (oldest first) for display.
+  return ((data ?? []) as DisputeMessage[]).reverse();
 }
 
 /** Send a dispute message. */

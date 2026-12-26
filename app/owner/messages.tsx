@@ -63,24 +63,6 @@ export default function OwnerMessagesScreen() {
 
   const role = (profile?.role as "owner" | "tenant") ?? "owner";
 
-  const loadAll = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      await Promise.all([loadAnnouncements(), loadDisputes(), loadHelpSessions()]);
-      // Load active tenancies for dispute creation context
-      if (role === "owner") {
-        const ts = await db.getActiveTenanciesForOwner(user.id);
-        setTenancies(ts.map((t) => ({ id: t.id, building_id: t.building_id, tenant_id: t.tenant_id })));
-        const tenants = await db.listTenantsForOwner(user.id);
-        setTenantsForDispute(tenants.map((t) => ({ id: t.id, full_name: t.full_name, flat_id: t.flat_id })));
-      }
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [user, role]);
-
   const loadAnnouncements = useCallback(async () => {
     if (!user || !selectedBuilding) {
       setAnnouncements([]);
@@ -101,6 +83,24 @@ export default function OwnerMessagesScreen() {
     const rows = await db.listHelpSessionsForUser(user.id, role);
     setHelpSessions(rows);
   }, [user, role]);
+
+  const loadAll = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      await Promise.all([loadAnnouncements(), loadDisputes(), loadHelpSessions()]);
+      // Load active tenancies for dispute creation context
+      if (role === "owner") {
+        const ts = await db.getActiveTenanciesForOwner(user.id);
+        setTenancies(ts.map((t) => ({ id: t.id, building_id: t.building_id, tenant_id: t.tenant_id })));
+        const tenants = await db.listTenantsForOwner(user.id);
+        setTenantsForDispute(tenants.map((t) => ({ id: t.id, full_name: t.full_name, flat_id: t.flat_id })));
+      }
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [user, role, loadAnnouncements, loadDisputes, loadHelpSessions]);
 
   // Realtime: announcements for the selected building
   useAnnouncementsRealtime(
@@ -644,8 +644,9 @@ function DisputeThread({ dispute, onMessageSent, onClose }: { dispute: DisputeWi
       });
       setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
       onMessageSent();
-    } catch (e) {
+    } catch (e: any) {
       setDraft(content);
+      Alert.alert("Send failed", e.message ?? "Could not send message. Please try again.");
     } finally {
       setSending(false);
     }
