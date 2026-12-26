@@ -1,13 +1,22 @@
 import type {
+  Announcement,
   Bill,
   Building,
   Conversation,
   ConversationMessage,
   ConversationWithLastMessage,
   DbMessage,
+  Dispute,
+  DisputeMessage,
+  DisputeMessageUI,
+  DisputeWithLastMessage,
   ElectricityMeter,
   Flat,
   Floor,
+  HelpMessage,
+  HelpMessageUI,
+  HelpSession,
+  HelpSessionWithLastMessage,
   JoinRequest,
   Message,
   OwnerApproveJoinRequestResult,
@@ -1400,4 +1409,452 @@ export async function getReadingCorrections(billId: string) {
     .order("requested_at", { ascending: false });
   if (error) throw error;
   return (data ?? []) as import("@/data/types").ReadingCorrection[];
+}
+
+// ── Announcements ──────────────────────────────────────────
+
+/** List announcements for a building, newest first. */
+export async function listAnnouncementsForBuilding(buildingId: string): Promise<Announcement[]> {
+  const { data, error } = await supabase
+    .from("announcements")
+    .select("*")
+    .eq("building_id", buildingId)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as Announcement[];
+}
+
+/** Create an announcement for a building (owner only). */
+export async function createAnnouncement(input: {
+  buildingId: string;
+  ownerId: string;
+  title: string;
+  content: string;
+}): Promise<Announcement> {
+  const titleTrimmed = input.title.trim();
+  const contentTrimmed = input.content.trim();
+  if (!titleTrimmed) throw new Error("Title cannot be empty");
+  if (!contentTrimmed) throw new Error("Content cannot be empty");
+  if (contentTrimmed.length > 2000) throw new Error("Content too long");
+
+  const { data, error } = await supabase
+    .from("announcements")
+    .insert({
+      building_id: input.buildingId,
+      owner_id: input.ownerId,
+      title: titleTrimmed,
+      content: contentTrimmed,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as Announcement;
+}
+
+// ── Disputes ───────────────────────────────────────────────
+
+/** List disputes for the signed-in user (owner or tenant), with last message and unread count. */
+export async function listDisputesForUser(userId: string, role: "owner" | "tenant"): Promise<DisputeWithLastMessage[]> {
+  let query = supabase.from("disputes").select("*").order("updated_at", { ascending: false });
+
+  if (role === "tenant") {
+    query = query.eq("tenant_id", userId);
+  } else {
+    query = query.eq("owner_id", userId);
+  }
+
+  const { data: disputes, error } = await query;
+  if (error) throw error;
+  if (!disputes?.length) return [];
+
+  const ds = disputes as unknown as Dispute[];
+  const disputeIds = ds.map((d) => d.id);
+
+  // Fetch last message per dispute
+  const { data: messages } = await supabase
+    .from("dispute_messages")
+    .select("id, dispute_id, sender_id, content, created_at, read_at")
+    .in("dispute_id", disputeIds)
+    .order("created_at", { ascending: false });
+
+  const allMsgs = (messages ?? []) as DisputeMessage[];
+  const lastByDispute = new Map<string, DisputeMessage>();
+  for (const m of allMsgs) {
+    if (!lastByDispute.has(m.dispute_id)) lastByDispute.set(m.dispute_id, m);
+  }
+
+  // Unread counts: incoming messages with read_at null
+  const { data: unreadRows } = await supabase
+    .from("dispute_messages")
+    .select("dispute_id, sender_id, read_at")
+    .in("dispute_id", disputeIds)
+    .is("read_at", null);
+
+  const unreadByDispute = new Map<string, number>();
+  for (const u of (unreadRows ?? [])) {
+    if (u.sender_id === userId) continue;
+    unreadByDispute.set(u.dispute_id, (unreadByDispute.get(u.dispute_id) ?? 0) + 1);
+  }
+
+  // Resolve participant names, building names, flat numbers
+  const tenantIds = [...new Set(ds.map((d) => d.tenant_id))];
+  const ownerIds = [...new Set(ds.map((d) => d.owner_id))];
+  const buildingIds = [...new Set(ds.map((d) => d.building_id))];
+
+  const { data: tenantRows } = await supabase.from("tenants").select("id, auth_user_id, full_name").in("auth_user_id", tenantIds);
+  const tenantByAuthId = new Map<string, string>();
+  for (const t of (tenantRows ?? [])) {
+    tenantByAuthId.set((t as { auth_user_id: string; full_name: string }).auth_user_id, (t as { full_name: string }).full_name);
+  }
+
+  const { data: ownerProfileRows } = await supabase.from("user_profiles").select("id, full_name").in("id", ownerIds);
+  const ownerNameById = new Map<string, string>();
+  for (const p of (ownerProfileRows ?? [])) {
+    ownerNameById.set((p as { id: string; full_name: string }).id, (p as { full_name: string }).full_name);
+  }
+
+  const { data: buildingRows } = await supabase.from("buildings").select("id, name").in("id", buildingIds);
+  const buildingById = new Map<string, string>();
+  for (const b of (buildingRows ?? [])) {
+    buildingById.set((b as { id: string; name: string }).id, (b as { name: string }).name);
+  }
+
+  const tenancyIds = [...new Set(ds.map((d) => d.tenancy_id))];
+  const { data: tenancyRows } = await supabase.from("tenancies").select("id, flat_id").in("id", tenancyIds);
+  const tenancyFlatById = new Map<string, string | null>();
+  for (const t of (tenancyRows ?? [])) {
+    tenancyFlatById.set((t as { id: string; flat_id: string }).id, (t as { flat_id: string }).flat_id);
+  }
+  const flatIds = [...new Set([...tenancyFlatById.values()].filter(Boolean) as string[])];
+  const { data: flatRows } = await supabase.from("flats").select("id, flat_number").in("id", flatIds);
+  const flatNumberById = new Map<string, string>();
+  for (const f of (flatRows ?? [])) {
+    flatNumberById.set((f as { id: string; flat_number: string }).id, (f as { flat_number: string }).flat_number);
+  }
+
+  return ds.map((d) => {
+    const last = lastByDispute.get(d.id);
+    const otherParticipantId = role === "tenant" ? d.owner_id : d.tenant_id;
+    const otherParticipantName =
+      role === "tenant"
+        ? ownerNameById.get(d.owner_id) ?? "Property owner"
+        : tenantByAuthId.get(d.tenant_id) ?? "Tenant";
+    const lastMessage = last
+      ? {
+          ...last,
+          sender_name: last.sender_id === d.owner_id ? (ownerNameById.get(d.owner_id) ?? "") : (tenantByAuthId.get(d.tenant_id) ?? ""),
+          is_read: !!last.read_at,
+        }
+      : null;
+    return {
+      ...d,
+      other_participant_name: otherParticipantName,
+      building_name: buildingById.get(d.building_id) ?? "",
+      flat_number: tenancyFlatById.get(d.tenancy_id) ? flatNumberById.get(tenancyFlatById.get(d.tenancy_id)!) ?? null : null,
+      last_message: lastMessage,
+      last_message_at: last?.created_at ?? null,
+      unread_count: unreadByDispute.get(d.id) ?? 0,
+    };
+  });
+}
+
+/** Fetch paginated dispute message history. */
+export async function listDisputeMessages(disputeId: string, { pageSize = 50, before }: { pageSize?: number; before?: string }): Promise<DisputeMessage[]> {
+  let query = supabase
+    .from("dispute_messages")
+    .select("id, dispute_id, sender_id, content, created_at, read_at")
+    .eq("dispute_id", disputeId)
+    .order("created_at", { ascending: true });
+
+  if (before) {
+    query = query.lt("created_at", before);
+  }
+
+  query = query.limit(pageSize);
+
+  const { data, error } = await query;
+  if (error) throw error;
+  return (data ?? []) as DisputeMessage[];
+}
+
+/** Send a dispute message. */
+export async function sendDisputeMessage(input: {
+  disputeId: string;
+  senderId: string;
+  senderName: string;
+  content: string;
+}): Promise<DisputeMessageUI> {
+  const contentTrimmed = input.content.trim();
+  if (!contentTrimmed) throw new Error("Message cannot be empty");
+  if (contentTrimmed.length > 2000) throw new Error("Message too long");
+
+  const { data, error } = await supabase
+    .from("dispute_messages")
+    .insert({
+      dispute_id: input.disputeId,
+      sender_id: input.senderId,
+      content: contentTrimmed,
+    })
+    .select("id, dispute_id, sender_id, content, created_at, read_at")
+    .single();
+  if (error) throw error;
+  return {
+    id: data.id,
+    dispute_id: data.dispute_id,
+    sender_id: data.sender_id,
+    sender_name: input.senderName,
+    content: data.content,
+    created_at: data.created_at,
+    read_at: data.read_at,
+    is_read: !!data.read_at,
+  } as DisputeMessageUI;
+}
+
+/** Mark incoming dispute messages as read. */
+export async function markDisputeMessagesRead(disputeId: string, userId: string): Promise<void> {
+  const { error } = await supabase.rpc("mark_conversation_messages_read", { p_conversation_id: disputeId });
+  if (error) throw error;
+}
+
+/** Create a dispute for a tenancy. */
+export async function createDispute(input: {
+  tenancyId: string;
+  buildingId: string;
+  ownerId: string;
+  tenantId: string;
+  title: string;
+}): Promise<Dispute> {
+  const titleTrimmed = input.title.trim();
+  if (!titleTrimmed) throw new Error("Title cannot be empty");
+  if (titleTrimmed.length > 200) throw new Error("Title too long");
+
+  const { data, error } = await supabase
+    .from("disputes")
+    .insert({
+      tenancy_id: input.tenancyId,
+      building_id: input.buildingId,
+      owner_id: input.ownerId,
+      tenant_id: input.tenantId,
+      title: titleTrimmed,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as Dispute;
+}
+
+// ── Help Sessions ──────────────────────────────────────────
+
+/** Get the active help session for a tenant in a building, if any. */
+export async function getActiveHelpSession(tenantId: string, buildingId: string): Promise<HelpSession | null> {
+  const { data, error } = await supabase
+    .from("help_sessions")
+    .select("*")
+    .eq("tenant_id", tenantId)
+    .eq("building_id", buildingId)
+    .eq("status", "active")
+    .maybeSingle();
+  if (error) throw error;
+  return (data ?? null) as HelpSession | null;
+}
+
+/** List help sessions for the signed-in user (owner or tenant), with last message and unread count. */
+export async function listHelpSessionsForUser(userId: string, role: "owner" | "tenant"): Promise<HelpSessionWithLastMessage[]> {
+  let query = supabase.from("help_sessions").select("*").order("updated_at", { ascending: false });
+
+  if (role === "tenant") {
+    query = query.eq("tenant_id", userId);
+  } else {
+    query = query.eq("owner_id", userId);
+  }
+
+  const { data: sessions, error } = await query;
+  if (error) throw error;
+  if (!sessions?.length) return [];
+
+  const ss = sessions as unknown as HelpSession[];
+  const sessionIds = ss.map((s) => s.id);
+
+  // Fetch last message per session
+  const { data: messages } = await supabase
+    .from("help_messages")
+    .select("id, session_id, sender_id, content, created_at, read_at")
+    .in("session_id", sessionIds)
+    .order("created_at", { ascending: false });
+
+  const allMsgs = (messages ?? []) as HelpMessage[];
+  const lastBySession = new Map<string, HelpMessage>();
+  for (const m of allMsgs) {
+    if (!lastBySession.has(m.session_id)) lastBySession.set(m.session_id, m);
+  }
+
+  // Unread counts: incoming messages with read_at null
+  const { data: unreadRows } = await supabase
+    .from("help_messages")
+    .select("session_id, sender_id, read_at")
+    .in("session_id", sessionIds)
+    .is("read_at", null);
+
+  const unreadBySession = new Map<string, number>();
+  for (const u of (unreadRows ?? [])) {
+    if (u.sender_id === userId) continue;
+    unreadBySession.set(u.session_id, (unreadBySession.get(u.session_id) ?? 0) + 1);
+  }
+
+  // Resolve participant names, building names, flat numbers
+  const tenantIds = [...new Set(ss.map((s) => s.tenant_id))];
+  const ownerIds = [...new Set(ss.map((s) => s.owner_id))];
+  const buildingIds = [...new Set(ss.map((s) => s.building_id))];
+
+  const { data: tenantRows } = await supabase.from("tenants").select("id, auth_user_id, full_name").in("auth_user_id", tenantIds);
+  const tenantByAuthId = new Map<string, string>();
+  for (const t of (tenantRows ?? [])) {
+    tenantByAuthId.set((t as { auth_user_id: string; full_name: string }).auth_user_id, (t as { full_name: string }).full_name);
+  }
+
+  const { data: ownerProfileRows } = await supabase.from("user_profiles").select("id, full_name").in("id", ownerIds);
+  const ownerNameById = new Map<string, string>();
+  for (const p of (ownerProfileRows ?? [])) {
+    ownerNameById.set((p as { id: string; full_name: string }).id, (p as { full_name: string }).full_name);
+  }
+
+  const { data: buildingRows } = await supabase.from("buildings").select("id, name").in("id", buildingIds);
+  const buildingById = new Map<string, string>();
+  for (const b of (buildingRows ?? [])) {
+    buildingById.set((b as { id: string; name: string }).id, (b as { name: string }).name);
+  }
+
+  const tenancyIds = [...new Set(ss.map((s) => s.tenant_id + "|" + s.building_id))];
+  // Resolve flat via tenancy linking tenant to building
+  const tenancyLookup = await Promise.all(
+    ss.map((s) =>
+      supabase
+        .from("tenancies")
+        .select("id, flat_id")
+        .eq("tenant_id", s.tenant_id)
+        .eq("building_id", s.building_id)
+        .eq("status", "active")
+        .is("move_out_date", null)
+        .maybeSingle(),
+    ),
+  );
+  const tenancyFlatById = new Map<string, string | null>();
+  ss.forEach((s, idx) => {
+    const row = tenancyLookup[idx]?.data as { id: string; flat_id: string } | null;
+    tenancyFlatById.set(s.id, row?.flat_id ?? null);
+  });
+  const flatIds = [...new Set([...tenancyFlatById.values()].filter(Boolean) as string[])];
+  const { data: flatRows } = await supabase.from("flats").select("id, flat_number").in("id", flatIds);
+  const flatNumberById = new Map<string, string>();
+  for (const f of (flatRows ?? [])) {
+    flatNumberById.set((f as { id: string; flat_number: string }).id, (f as { flat_number: string }).flat_number);
+  }
+
+  return ss.map((s) => {
+    const last = lastBySession.get(s.id);
+    const otherParticipantId = role === "tenant" ? s.owner_id : s.tenant_id;
+    const otherParticipantName =
+      role === "tenant"
+        ? ownerNameById.get(s.owner_id) ?? "Property owner"
+        : tenantByAuthId.get(s.tenant_id) ?? "Tenant";
+    const lastMessage = last
+      ? {
+          ...last,
+          sender_name: last.sender_id === s.owner_id ? (ownerNameById.get(s.owner_id) ?? "") : (tenantByAuthId.get(s.tenant_id) ?? ""),
+          is_read: !!last.read_at,
+        }
+      : null;
+    return {
+      ...s,
+      other_participant_name: otherParticipantName,
+      building_name: buildingById.get(s.building_id) ?? "",
+      flat_number: tenancyFlatById.get(s.id) ? flatNumberById.get(tenancyFlatById.get(s.id)!) ?? null : null,
+      last_message: lastMessage,
+      last_message_at: last?.created_at ?? null,
+      unread_count: unreadBySession.get(s.id) ?? 0,
+    };
+  });
+}
+
+/** Create a new help session. */
+export async function createHelpSession(input: {
+  buildingId: string;
+  ownerId: string;
+  tenantId: string;
+}): Promise<HelpSession> {
+  const { data, error } = await supabase
+    .from("help_sessions")
+    .insert({
+      building_id: input.buildingId,
+      owner_id: input.ownerId,
+      tenant_id: input.tenantId,
+    })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as HelpSession;
+}
+
+/** End a help session (deletes messages and attachments). */
+export async function endHelpSession(sessionId: string): Promise<void> {
+  const { error } = await supabase.rpc("end_help_session", { p_session_id: sessionId });
+  if (error) throw error;
+}
+
+/** Fetch help messages for a session. */
+export async function listHelpMessages(sessionId: string, { pageSize = 50, before }: { pageSize?: number; before?: string }): Promise<HelpMessage[]> {
+  let query = supabase
+    .from("help_messages")
+    .select("id, session_id, sender_id, content, created_at, read_at")
+    .eq("session_id", sessionId)
+    .order("created_at", { ascending: true });
+
+  if (before) {
+    query = query.lt("created_at", before);
+  }
+
+  query = query.limit(pageSize);
+
+  const { data, error } = await query;
+  if (error) throw error;
+  return (data ?? []) as HelpMessage[];
+}
+
+/** Send a help message. */
+export async function sendHelpMessage(input: {
+  sessionId: string;
+  senderId: string;
+  senderName: string;
+  content: string;
+}): Promise<HelpMessageUI> {
+  const contentTrimmed = input.content.trim();
+  if (!contentTrimmed) throw new Error("Message cannot be empty");
+  if (contentTrimmed.length > 2000) throw new Error("Message too long");
+
+  const { data, error } = await supabase
+    .from("help_messages")
+    .insert({
+      session_id: input.sessionId,
+      sender_id: input.senderId,
+      content: contentTrimmed,
+    })
+    .select("id, session_id, sender_id, content, created_at, read_at")
+    .single();
+  if (error) throw error;
+  return {
+    id: data.id,
+    session_id: data.session_id,
+    sender_id: data.sender_id,
+    sender_name: input.senderName,
+    content: data.content,
+    created_at: data.created_at,
+    read_at: data.read_at,
+    is_read: !!data.read_at,
+  } as HelpMessageUI;
+}
+
+/** Mark incoming help messages as read via a SECURITY DEFINER RPC. */
+export async function markHelpMessagesRead(sessionId: string, userId: string): Promise<void> {
+  const { error } = await supabase.rpc("mark_help_messages_read", { p_session_id: sessionId });
+  if (error) throw error;
 }

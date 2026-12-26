@@ -187,6 +187,95 @@ export interface Message {
   created_at: string;
 }
 
+/** Announcement (building-specific, one-way broadcast from owner to tenants). */
+export interface Announcement {
+  id: string;
+  building_id: string;
+  owner_id: string;
+  title: string;
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Dispute conversation between owner and tenant. */
+export interface Dispute {
+  id: string;
+  tenancy_id: string;
+  building_id: string;
+  owner_id: string;
+  tenant_id: string;
+  title: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Dispute message. */
+export interface DisputeMessage {
+  id: string;
+  dispute_id: string;
+  sender_id: string;
+  content: string;
+  created_at: string;
+  read_at: string | null;
+}
+
+/** UI dispute message with client-computed sender_name and is_read. */
+export interface DisputeMessageUI extends DisputeMessage {
+  sender_name: string;
+  is_read: boolean;
+}
+
+/** Help session (temporary support session). */
+export interface HelpSession {
+  id: string;
+  building_id: string;
+  owner_id: string;
+  tenant_id: string;
+  status: string;
+  ended_at: string | null;
+  ended_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Help message (temporary, deleted when session ends). */
+export interface HelpMessage {
+  id: string;
+  session_id: string;
+  sender_id: string;
+  content: string;
+  created_at: string;
+  read_at: string | null;
+}
+
+/** UI help message with client-computed sender_name and is_read. */
+export interface HelpMessageUI extends HelpMessage {
+  sender_name: string;
+  is_read: boolean;
+}
+
+/** Dispute with last message and unread count for list display. */
+export interface DisputeWithLastMessage extends Dispute {
+  other_participant_name: string;
+  building_name: string;
+  flat_number: string | null;
+  last_message: DisputeMessageUI | null;
+  last_message_at: string | null;
+  unread_count: number;
+}
+
+/** Help session with last message for list display. */
+export interface HelpSessionWithLastMessage extends HelpSession {
+  other_participant_name: string;
+  building_name: string;
+  flat_number: string | null;
+  last_message: HelpMessageUI | null;
+  last_message_at: string | null;
+  unread_count: number;
+}
+
 export interface Conversation {
   id: string;
   tenancy_id: string;
@@ -414,6 +503,36 @@ export type Database = {
         Row: ReadingCorrection;
         Insert: Omit<ReadingCorrection, "id" | "requested_at"> & { id?: string; requested_at?: string };
         Update: Partial<Omit<ReadingCorrection, "id" | "requested_at">>;
+        Relationships: Rel[];
+      };
+      announcements: {
+        Row: Announcement;
+        Insert: Omit<Announcement, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string; updated_at?: string };
+        Update: Partial<Omit<Announcement, "id" | "created_at">>;
+        Relationships: Rel[];
+      };
+      disputes: {
+        Row: Dispute;
+        Insert: Omit<Dispute, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string; updated_at?: string };
+        Update: Partial<Omit<Dispute, "id" | "created_at">>;
+        Relationships: Rel[];
+      };
+      dispute_messages: {
+        Row: DisputeMessage;
+        Insert: Omit<DisputeMessage, "id" | "created_at"> & { id?: string; created_at?: string };
+        Update: Partial<Omit<DisputeMessage, "id" | "created_at">>;
+        Relationships: Rel[];
+      };
+      help_sessions: {
+        Row: HelpSession;
+        Insert: Omit<HelpSession, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string; updated_at?: string };
+        Update: Partial<Omit<HelpSession, "id" | "created_at">>;
+        Relationships: Rel[];
+      };
+      help_messages: {
+        Row: HelpMessage;
+        Insert: Omit<HelpMessage, "id" | "created_at"> & { id?: string; created_at?: string };
+        Update: Partial<Omit<HelpMessage, "id" | "created_at">>;
         Relationships: Rel[];
       };
     };
