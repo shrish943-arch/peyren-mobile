@@ -1,14 +1,19 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
-import { ArrowLeft, Mail, Lock } from "lucide-react-native";
+import { useLinkingURL } from "expo-linking";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { ArrowLeft } from "lucide-react-native";
 import { BtnLabel, ClayButton, ClayCard, ClayInput, ClaySurface } from "@/components/clay/clay";
 import { useAppState } from "@/lib/app-state";
 import { supabase } from "@/lib/supabase";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+const RESET_PASSWORD_URL_KEY = "peyren-reset-password-url";
+
 export default function ResetPasswordScreen() {
   const router = useRouter();
+  const url = useLinkingURL();
   const { colors } = useAppState();
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(true);
@@ -16,40 +21,21 @@ export default function ResetPasswordScreen() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
     let cancelled = false;
-    let subscription: { remove: () => void } | null = null;
+    let processed = false;
 
-    const init = async () => {
-      try {
-        // Handle deep link when app is already open.
-        subscription = Linking.addEventListener("url", ({ url }) => {
-          handleUrl(url);
-        });
+    const processUrl = (u: string | null) => {
+      if (!u || cancelled || processed) return;
+      const hash = u.split("#")[1] || "";
+      if (!hash) return;
+      processed = true;
 
-        // Handle deep link when app was closed.
-        const initialUrl = await Linking.getInitialURL();
-        if (initialUrl) handleUrl(initialUrl);
-      } catch (e) {
-        if (!cancelled) setError("Invalid or expired reset link.");
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    void init();
-
-    return () => {
-      cancelled = true;
-      subscription?.remove();
-    };
-  }, []);
-
-  const handleUrl = (url: string) => {
-    try {
-      const hash = url.split("#")[1] || "";
       const params = new URLSearchParams(hash);
       const accessToken = params.get("access_token");
       const refreshToken = params.get("refresh_token");
@@ -59,12 +45,16 @@ export default function ResetPasswordScreen() {
       if (errorParam || errorDescription) {
         setError("Invalid or expired reset link.");
         setLoading(false);
+        setTimedOut(true);
+        if (timer) clearTimeout(timer);
         return;
       }
 
       if (!accessToken || !refreshToken) {
         setError("Invalid reset link: missing session tokens.");
         setLoading(false);
+        setTimedOut(true);
+        if (timer) clearTimeout(timer);
         return;
       }
 
@@ -74,18 +64,56 @@ export default function ResetPasswordScreen() {
           refresh_token: refreshToken,
         });
         if (setErr) {
-          setError("Reset link has expired or is invalid. Request a new one.");
-          setLoading(false);
+          if (!cancelled) {
+            setError("Reset link has expired or is invalid. Request a new one.");
+            setLoading(false);
+            setTimedOut(true);
+          }
           return;
         }
-        setSessionReady(true);
-        setLoading(false);
+        if (!cancelled) {
+          setSessionReady(true);
+          setLoading(false);
+          setTimedOut(true);
+        }
       })();
-    } catch {
-      setError("Invalid or expired reset link.");
-      setLoading(false);
-    }
-  };
+    };
+
+    const init = async () => {
+      // Check the URL from useLinkingURL (app already open).
+      processUrl(url);
+
+      // Also check the URL stored by +native-intent.tsx (app was closed).
+      if (!processed && !cancelled) {
+        try {
+          const stored = await AsyncStorage.getItem(RESET_PASSWORD_URL_KEY);
+          if (stored) {
+            await AsyncStorage.removeItem(RESET_PASSWORD_URL_KEY);
+            processUrl(stored);
+          }
+        } catch {
+          // Ignore storage errors; fall through to timeout.
+        }
+      }
+
+      timer = setTimeout(() => {
+        if (!cancelled && loading && !sessionReady && !error && !processed) {
+          setError("Invalid or expired reset link.");
+          setLoading(false);
+          setTimedOut(true);
+        }
+      }, 10000);
+    };
+
+    void init();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [url]);
+
+  const goBack = () => router.replace("/auth?mode=login");
 
   const submit = async () => {
     setError(null);
@@ -102,9 +130,8 @@ export default function ResetPasswordScreen() {
     try {
       const { error: updateErr } = await supabase.auth.updateUser({ password });
       if (updateErr) throw updateErr;
-      setSuccess("Password updated successfully. You can now sign in.");
-      setPassword("");
-      setConfirmPassword("");
+      await supabase.auth.signOut();
+      router.replace("/auth?mode=login");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update password.");
     } finally {
@@ -112,13 +139,15 @@ export default function ResetPasswordScreen() {
     }
   };
 
-  if (loading) {
+  const showErrorState = (timedOut || error) && !sessionReady;
+
+  if (loading && !showErrorState) {
     return (
       <ScrollView
         style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top + 16, paddingHorizontal: 24 }}
         contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
       >
-        <Pressable onPress={() => router.replace("/auth?mode=login")} style={{ marginBottom: 32, alignSelf: "flex-start" }}>
+        <Pressable onPress={goBack} style={{ marginBottom: 32, alignSelf: "flex-start" }}>
           <ClaySurface radius={16} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
             <ArrowLeft size={18} color={colors.foreground} />
           </ClaySurface>
@@ -130,12 +159,36 @@ export default function ResetPasswordScreen() {
     );
   }
 
+  if (showErrorState) {
+    return (
+      <ScrollView
+        style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top + 16, paddingHorizontal: 24 }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+      >
+        <Pressable onPress={goBack} style={{ marginBottom: 32, alignSelf: "flex-start" }}>
+          <ClaySurface radius={16} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+            <ArrowLeft size={18} color={colors.foreground} />
+          </ClaySurface>
+        </Pressable>
+        <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 30, color: colors.foreground }}>Reset password</Text>
+        <Text style={{ marginTop: 32, fontFamily: "Nunito_700Bold", fontSize: 13, color: colors.destructive, textAlign: "center" }}>
+          {error ?? "Invalid or expired reset link."}
+        </Text>
+        <View style={{ marginTop: 24, gap: 12 }}>
+          <ClayButton variant="primary" size="lg" onPress={goBack}>
+            <BtnLabel color={colors.primaryForeground}>Back to sign in</BtnLabel>
+          </ClayButton>
+        </View>
+      </ScrollView>
+    );
+  }
+
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top + 16, paddingHorizontal: 24 }}
       contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
     >
-      <Pressable onPress={() => router.replace("/auth?mode=login")} style={{ marginBottom: 32, alignSelf: "flex-start" }}>
+      <Pressable onPress={goBack} style={{ marginBottom: 32, alignSelf: "flex-start" }}>
         <ClaySurface radius={16} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
           <ArrowLeft size={18} color={colors.foreground} />
         </ClaySurface>

@@ -26,7 +26,7 @@ cp .env.example .env # add the Supabase credentials
 npx expo start
 ```
 
-Phone verification uses the existing MSG91 flow on `EXPO_PUBLIC_WEB_APP_URL` (default `https://peyren.com`). Complete OTP there, return to Peyren Mobile, and tap **I've verified — continue**. The app confirms `phone_verified` from Supabase; there is no local skip.
+Phone verification uses the existing MSG91 flow on `EXPO_PUBLIC_WEB_APP_URL` (default `https://peyren.in`). Complete OTP there, return to Peyren Mobile, and tap **I've verified — continue**. The app confirms `phone_verified` from Supabase; there is no local skip.
 
 ## Android release signing
 

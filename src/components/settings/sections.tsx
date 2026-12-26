@@ -357,7 +357,7 @@ export function SecuritySettings({ onSignedOut }: { onSignedOut: () => void }) {
     }
     setDeletionBusy(true);
     try {
-      const supportEmail = "support@peyren.com";
+      const supportEmail = "support@peyren.in";
       const subject = encodeURIComponent("Delete my Peyren account");
       const body = encodeURIComponent(
         `Please delete my Peyren account.\n\nAccount email: ${email}\n\nRegards,\nPeyren user`,
@@ -787,21 +787,21 @@ export function SupportSettings() {
           title="FAQs"
           subtitle="Common questions about Peyren"
           iconBg={colors.primary + "1A"}
-          onPress={() => Linking.openURL("https://peyren.com/faq")}
+          onPress={() => Linking.openURL("https://peyren.in/faq")}
         />
         <HelpLinkRow
           icon={<Bug size={16} color={colors.primary} />}
           title="Report a bug"
           subtitle="Help us improve by reporting issues"
           iconBg={colors.primary + "1A"}
-          onPress={() => Linking.openURL("https://peyren.com/bug-report")}
+          onPress={() => Linking.openURL("https://peyren.in/bug-report")}
         />
         <HelpLinkRow
           icon={<AlertTriangle size={16} color={colors.primary} />}
           title="Contact support"
-          subtitle="Email us at support@peyren.com"
+          subtitle="Email us at support@peyren.in"
           iconBg={colors.primary + "1A"}
-          onPress={() => Linking.openURL("mailto:support@peyren.com")}
+          onPress={() => Linking.openURL("mailto:support@peyren.in")}
         />
       </SettingsCard>
 
@@ -840,10 +840,10 @@ export function AboutSettings() {
           <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground, marginTop: 8 }}>Version 0.1.0</Text>
         </View>
         <View style={{ marginTop: 16, flexDirection: "row", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-          <ClayButton variant="ghost" size="sm" onPress={() => Linking.openURL("https://peyren.com/privacy")}>
+          <ClayButton variant="ghost" size="sm" onPress={() => Linking.openURL("https://peyren.in/privacy")}>
             <BtnLabel color={colors.mutedForeground}>Privacy Policy</BtnLabel>
           </ClayButton>
-          <ClayButton variant="ghost" size="sm" onPress={() => Linking.openURL("https://peyren.com/terms")}>
+          <ClayButton variant="ghost" size="sm" onPress={() => Linking.openURL("https://peyren.in/terms")}>
             <BtnLabel color={colors.mutedForeground}>Terms of Service</BtnLabel>
           </ClayButton>
         </View>
@@ -855,21 +855,21 @@ export function AboutSettings() {
           title="Privacy Policy"
           subtitle="How we handle your data"
           iconBg={colors.primary + "1A"}
-          onPress={() => Linking.openURL("https://peyren.com/privacy")}
+          onPress={() => Linking.openURL("https://peyren.in/privacy")}
         />
         <HelpLinkRow
           icon={<FileText size={16} color={colors.primary} />}
           title="Terms of Service"
           subtitle="Your agreement with Peyren"
           iconBg={colors.primary + "1A"}
-          onPress={() => Linking.openURL("https://peyren.com/terms")}
+          onPress={() => Linking.openURL("https://peyren.in/terms")}
         />
         <HelpLinkRow
           icon={<Shield size={16} color={colors.primary} />}
           title="Security"
           subtitle="Security practices and reporting"
           iconBg={colors.primary + "1A"}
-          onPress={() => Linking.openURL("https://peyren.com/security")}
+          onPress={() => Linking.openURL("https://peyren.in/security")}
         />
       </SettingsCard>
 
