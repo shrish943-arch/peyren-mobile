@@ -172,13 +172,7 @@ USING (
 DROP POLICY IF EXISTS "Owners can view announcements for their buildings" ON public.announcements;
 CREATE POLICY "Owners can view announcements for their buildings"
 ON public.announcements FOR SELECT TO authenticated
-USING (
-    EXISTS (
-        SELECT 1 FROM public.buildings AS b
-        WHERE b.id = announcements.building_id
-          AND b.owner_id = auth.uid()
-    )
-);
+USING (owner_id = auth.uid());
 
 DROP POLICY IF EXISTS "Owners can insert announcements for their buildings" ON public.announcements;
 CREATE POLICY "Owners can insert announcements for their buildings"
@@ -210,34 +204,7 @@ USING (
 DROP POLICY IF EXISTS "Owners can view disputes for their properties" ON public.disputes;
 CREATE POLICY "Owners can view disputes for their properties"
 ON public.disputes FOR SELECT TO authenticated
-USING (
-    EXISTS (
-        SELECT 1 FROM public.buildings AS b
-        WHERE b.id = disputes.building_id
-          AND b.owner_id = auth.uid()
-    )
-);
-
-DROP POLICY IF EXISTS "Participants can insert disputes" ON public.disputes;
-CREATE POLICY "Participants can insert disputes"
-ON public.disputes FOR INSERT TO authenticated
-WITH CHECK (
-    owner_id = auth.uid()
-    AND EXISTS (
-        SELECT 1
-        FROM public.tenancies AS t
-        JOIN public.tenants AS tn ON tn.id = t.tenant_id
-        JOIN public.buildings AS b ON b.id = t.building_id
-        WHERE t.id = disputes.tenancy_id
-          AND t.building_id = disputes.building_id
-          AND t.tenant_id = disputes.tenant_id
-          AND b.owner_id = disputes.owner_id
-          AND (
-              (tn.auth_user_id = auth.uid())
-              OR (b.owner_id = auth.uid())
-          )
-    )
-);
+USING (owner_id = auth.uid());
 
 -- The INSERT policy above must allow either participant while requiring all
 -- tenancy/owner/tenant identifiers to match the same tenancy.
