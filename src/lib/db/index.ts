@@ -473,6 +473,24 @@ export async function getActiveTenancyForTenant(tenantId: string) {
   return data as Tenancy | null;
 }
 
+/** Fetch all active tenancies belonging to an owner's buildings. */
+export async function getActiveTenanciesForOwner(ownerId: string) {
+  const buildings = await listOwnerBuildings(ownerId);
+  const buildingIds = buildings.map((b) => b.id);
+  if (buildingIds.length === 0) return [] as Tenancy[];
+
+  const { data, error } = await supabase
+    .from("tenancies")
+    .select("*")
+    .in("building_id", buildingIds)
+    .eq("status", "active")
+    .is("move_out_date", null)
+    .order("created_at", { ascending: true });
+
+  if (error) throw error;
+  return (data ?? []) as Tenancy[];
+}
+
 export async function getInitialReadingForTenancy(tenancyId: string) {
   const { data, error } = await supabase
     .from("electricity_meters")

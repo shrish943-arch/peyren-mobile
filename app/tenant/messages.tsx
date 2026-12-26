@@ -18,12 +18,31 @@ export default function TenantMessagesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<ConversationWithLastMessage | null>(null);
   const [threadOpen, setThreadOpen] = useState(false);
+  const [conversationsInitialized, setConversationsInitialized] = useState(false);
 
   const loadConversations = useCallback(async () => {
     if (!user) return;
     setLoading(true);
     try {
       const role = (profile?.role as "owner" | "tenant") ?? "tenant";
+
+      // Auto-create conversation for the tenant's active tenancy (once per mount)
+      if (!conversationsInitialized) {
+        setConversationsInitialized(true);
+        try {
+          const tenant = await db.getActiveTenantForAuth(user.id);
+          if (tenant) {
+            const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+            if (tenancy) {
+              await db.getOrCreateConversationForTenancy(tenancy.id);
+            }
+          }
+        } catch (e) {
+          if (__DEV__) console.warn("Failed to auto-create tenant conversation:", e);
+          // Non-fatal: continue to load existing conversations
+        }
+      }
+
       const rows = await db.listConversationsForUser(user.id, role);
       setConversations(rows);
     } catch (e) {
@@ -33,7 +52,7 @@ export default function TenantMessagesScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [user, profile?.role]);
+  }, [user, profile?.role, conversationsInitialized]);
 
   useEffect(() => {
     loadConversations();
