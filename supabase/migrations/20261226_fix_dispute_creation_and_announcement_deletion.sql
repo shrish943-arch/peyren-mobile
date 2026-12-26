@@ -38,6 +38,8 @@ BEGIN
     FROM public.tenancies t
     JOIN public.tenants tn ON tn.id = t.tenant_id
     WHERE t.id = p_tenancy_id
+      AND t.status = 'active'
+      AND t.move_out_date IS NULL
     FOR UPDATE;
 
     IF NOT FOUND THEN
