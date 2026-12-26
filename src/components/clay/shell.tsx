@@ -76,10 +76,13 @@ export function TopBar({ title, subtitle }: { title: string; subtitle?: string }
           </IconWell>
         </Pressable>
         <Pressable onPress={() => router.push("/notifications")}>
-          <View>
+          <View style={{ position: "relative" }}>
             <IconWell>
               <Bell size={18} color={colors.mutedForeground} />
             </IconWell>
+            {hasParentUnread ? (
+              <View style={{ position: "absolute", top: 2, right: 2, width: 9, height: 9, borderRadius: 5, backgroundColor: colors.destructive, borderWidth: 1, borderColor: colors.background }} />
+            ) : null}
           </View>
         </Pressable>
       </View>
