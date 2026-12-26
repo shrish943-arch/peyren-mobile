@@ -445,7 +445,27 @@ BEGIN
         RETURN jsonb_build_object('success', FALSE, 'error', 'Original reading does not belong to this bill flat');
     END IF;
 
-    -- Verify the original reading's tenancy belongs to the bill's tenant and flat
+    -- Verify the original reading's tenancy matches the bill's tenancy
+    IF v_original_reading.tenancy_id IS DISTINCT FROM v_tenancy.id THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Original reading does not belong to this tenancy');
+    END IF;
+
+    -- Verify the bill's tenant matches the tenancy's tenant
+    IF v_bill.tenant_id IS DISTINCT FROM v_tenancy.tenant_id THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Bill tenant does not match tenancy tenant');
+    END IF;
+
+    -- Verify the bill's flat matches the tenancy's flat
+    IF v_bill.flat_id IS DISTINCT FROM v_tenancy.flat_id THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Bill flat does not match tenancy flat');
+    END IF;
+
+    -- If the bill records a tenancy_id, it must match this tenancy
+    IF v_bill.tenancy_id IS NOT NULL AND v_bill.tenancy_id IS DISTINCT FROM v_tenancy.id THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'Bill tenancy does not match this tenancy');
+    END IF;
+
+    -- Verify the authenticated user is the auth user associated with this tenancy's tenant
     IF v_tenancy.tenant_id IS DISTINCT FROM (
         SELECT tnt.id
         FROM public.tenants tnt
@@ -453,10 +473,6 @@ BEGIN
         LIMIT 1
     ) THEN
         RETURN jsonb_build_object('success', FALSE, 'error', 'Not the tenant of this tenancy');
-    END IF;
-
-    IF v_tenancy.flat_id IS DISTINCT FROM v_bill.flat_id THEN
-        RETURN jsonb_build_object('success', FALSE, 'error', 'Tenancy does not belong to this bill flat');
     END IF;
 
     -- Verify the correction request references that exact original reading and bill

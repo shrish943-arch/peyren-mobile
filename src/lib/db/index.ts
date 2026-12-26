@@ -956,7 +956,7 @@ export async function listConversationsForUser(userId: string, role: "owner" | "
   } else {
     // Owner: conversations for buildings they own
     query = query
-      .select("*, buildings!building_id(name, owner_id)")
+      .select("*, buildings!conversations_building_id_fkey(name, owner_id)")
       .eq("buildings.owner_id", userId) as any;
   }
 
