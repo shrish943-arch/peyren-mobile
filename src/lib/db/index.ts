@@ -473,7 +473,7 @@ export async function submitMonthlyReadingForTenancy(input: {
 export async function getActiveTenancyForTenant(tenantId: string) {
   const { data, error } = await supabase
     .from("tenancies")
-    .select("*")
+    .select("id, tenant_id, flat_id, building_id, move_in_date, move_out_date, status, created_at")
     .eq("tenant_id", tenantId)
     .eq("status", "active")
     .is("move_out_date", null)
@@ -490,7 +490,7 @@ export async function getActiveTenanciesForOwner(ownerId: string) {
 
   const { data, error } = await supabase
     .from("tenancies")
-    .select("*")
+    .select("id, tenant_id, flat_id, building_id, move_in_date, move_out_date, status, created_at")
     .in("building_id", buildingIds)
     .eq("status", "active")
     .is("move_out_date", null)
@@ -566,7 +566,7 @@ export interface TenancyWithDetails extends Tenancy {
 export async function getTenanciesForBuilding(buildingId: string) {
   const { data: tenancies, error } = await supabase
     .from("tenancies")
-    .select("*")
+    .select("id, tenant_id, flat_id, building_id, move_in_date, move_out_date, status, created_at")
     .eq("building_id", buildingId)
     .or("status.eq.ended,move_out_date.not.is.null")
     .order("move_out_date", { ascending: false });
@@ -1141,6 +1141,22 @@ export async function sendConversationMessage(input: {
  * Only updates read_at on eligible incoming messages; never modifies content, sender_id, conversation_id, or created_at. */
 export async function markConversationMessagesRead(conversationId: string, userId: string): Promise<void> {
   const { error } = await supabase.rpc("mark_conversation_messages_read", { p_conversation_id: conversationId });
+  if (error) throw error;
+}
+
+/** Delete all private messages belonging to conversations for a given tenancy.
+ * Used for move-out cleanup: preserves broadcasts and conversation rows, removes only message content. */
+export async function deleteMessagesForTenancy(tenancyId: string): Promise<void> {
+  const { data: conversations, error: convError } = await supabase
+    .from("conversations")
+    .select("id")
+    .eq("tenancy_id", tenancyId);
+  if (convError) throw convError;
+
+  const convIds = (conversations ?? []).map((c) => c.id);
+  if (convIds.length === 0) return;
+
+  const { error } = await supabase.from("messages").delete().in("conversation_id", convIds);
   if (error) throw error;
 }
 
@@ -1779,6 +1795,113 @@ export async function listHelpSessionsForUser(userId: string, role: "owner" | "t
       unread_count: unreadBySession.get(s.id) ?? 0,
     };
   });
+}
+
+/** Get active tenants with their tenancy and building info for a given owner. */
+export async function getActiveTenantsForOwner(ownerId: string) {
+  const { data, error } = await supabase
+    .from("tenancies")
+    .select(`
+      id,
+      status,
+      move_out_date,
+      flat_id,
+      tenant_id,
+      building_id,
+      created_at,
+      tenants!inner(full_name),
+      flats!inner(flat_number),
+      buildings!inner(name)
+    `)
+    .eq("status", "active")
+    .is("move_out_date", null)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+
+  // Filter to only those in buildings owned by this owner
+  const buildings = await listOwnerBuildings(ownerId);
+  const buildingIds = new Set(buildings.map((b) => b.id));
+
+  return (data ?? [])
+    .filter((t: any) => buildingIds.has(t.building_id))
+    .map((t: any) => ({
+      id: t.id,
+      tenant_id: t.tenant_id,
+      building_id: t.building_id,
+      flat_id: t.flat_id,
+      status: t.status,
+      move_out_date: t.move_out_date,
+      created_at: t.created_at,
+      tenant_name: t.tenants?.full_name ?? "",
+      flat_number: t.flats?.flat_number ?? "",
+      building_name: t.buildings?.name ?? "",
+    }));
+}
+
+/** Create a conversation for a tenancy (or get existing one via RPC). */
+export async function createOrGetConversationForTenancy(tenancyId: string): Promise<Conversation | null> {
+  // First, try to get existing conversation
+  const { data: existing, error: existingError } = await supabase
+    .from("conversations")
+    .select("*")
+    .eq("tenancy_id", tenancyId)
+    .single();
+
+  if (!existingError && existing) {
+    return existing as Conversation;
+  }
+
+  // Try RPC first
+  const { data, error } = await supabase
+    .rpc("get_or_create_conversation_for_tenancy", { p_tenancy_id: tenancyId })
+    .single();
+
+  if (error) {
+    // If RPC fails, create conversation directly by resolving tenant and building
+    // This is a fallback for when the RPC is not available
+    const { data: tenancyData, error: tenancyError } = await supabase
+      .from("tenancies")
+      .select("tenant_id, building_id")
+      .eq("id", tenancyId)
+      .single();
+
+    if (tenancyError) throw tenancyError;
+
+    // Get tenant's auth_user_id (tenant_id in conversations is the auth user ID)
+    const { data: tenantData, error: tenantError } = await supabase
+      .from("tenants")
+      .select("auth_user_id")
+      .eq("id", tenancyData.tenant_id)
+      .single();
+
+    if (tenantError) throw tenantError;
+
+    // Get building owner_id
+    const { data: buildingData, error: buildingError } = await supabase
+      .from("buildings")
+      .select("owner_id")
+      .eq("id", tenancyData.building_id)
+      .single();
+
+    if (buildingError) throw buildingError;
+
+    // Create conversation - tenant_id is the auth user ID
+    const { data: created, error: createError } = await supabase
+      .from("conversations")
+      .insert({
+        tenancy_id: tenancyId,
+        building_id: tenancyData.building_id,
+        owner_id: buildingData.owner_id,
+        tenant_id: tenantData.auth_user_id,
+      })
+      .select("*")
+      .single();
+
+    if (createError) throw createError;
+    return created as Conversation;
+  }
+
+  return data as Conversation;
 }
 
 /** Create a new help session (user <-> Peyren Support model). */

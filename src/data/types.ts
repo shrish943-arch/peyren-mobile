@@ -94,7 +94,6 @@ export interface Tenancy {
   move_out_date: string | null;
   status: string;
   created_at: string;
-  updated_at: string;
 }
 
 export interface OwnerApproveJoinRequestResult {
@@ -438,8 +437,8 @@ export type Database = {
       };
       tenancies: {
         Row: Tenancy;
-        Insert: Omit<Tenancy, "id" | "created_at" | "updated_at"> & { id?: string; created_at?: string; updated_at?: string };
-        Update: Partial<Omit<Tenancy, "id" | "created_at" | "updated_at">>;
+        Insert: Omit<Tenancy, "id" | "created_at"> & { id?: string; created_at?: string };
+        Update: Partial<Omit<Tenancy, "id" | "created_at">>;
         Relationships: Rel[];
       };
       join_requests: {
