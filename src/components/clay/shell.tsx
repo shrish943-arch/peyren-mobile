@@ -95,7 +95,54 @@ export function BottomDock({ items }: { items: TabItem[] }) {
   const pathname = usePathname();
   const router = useRouter();
   const { colors } = useAppState();
+  const { user, profile } = useAuth();
+  const role = profile?.role === "owner" ? "owner" : "tenant";
+  const [hasPendingRequests, setHasPendingRequests] = React.useState(false);
+  const [hasUnreadChat, setHasUnreadChat] = React.useState(false);
   const insets = useSafeAreaInsets();
+
+  const loadIndicators = React.useCallback(async () => {
+    if (!user) {
+      setHasPendingRequests(false);
+      setHasUnreadChat(false);
+      return;
+    }
+    try {
+      const tasks: Promise<unknown>[] = [
+        db.listConversationsForUser(user.id, role).then((rows) =>
+          setHasUnreadChat(rows.some((row) => row.unread_count > 0)),
+        ),
+      ];
+      if (role === "owner") {
+        tasks.push(
+          Promise.all([
+            db.listPendingJoinRequests(user.id),
+            db.listMoveOutRequests(user.id),
+          ]).then(([joins, moves]) => setHasPendingRequests(joins.length + moves.length > 0)),
+        );
+      } else {
+        setHasPendingRequests(false);
+      }
+      await Promise.all(tasks);
+    } catch (error) {
+      if (__DEV__) console.warn("[BottomDock] indicator refresh failed", error);
+    }
+  }, [user, role]);
+
+  useEffect(() => {
+    void loadIndicators();
+  }, [loadIndicators, pathname]);
+
+  useEffect(() => {
+    if (!user) return;
+    const channel = supabase
+      .channel(`dock-indicators:${user.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, () => { void loadIndicators(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, () => { void loadIndicators(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "join_requests" }, () => { void loadIndicators(); })
+      .subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [user, loadIndicators]);
 
   return (
     <View style={[styles.dockWrap, { paddingBottom: Math.max(insets.bottom, 8) }]}>
@@ -112,20 +159,21 @@ export function BottomDock({ items }: { items: TabItem[] }) {
               </Pressable>
             );
           }
+          const showDot =
+            (role === "owner" && item.to === "/owner/requests" && hasPendingRequests) ||
+            (item.to.endsWith("/messages") && hasUnreadChat);
           return (
             <Pressable
               key={item.to}
               onPress={() => router.push(item.to as never)}
               style={{ flex: 1, alignItems: "center" }}
             >
-              <ClaySurface
-                surface={active ? "inset" : "clay"}
-                radius={16}
-                style={styles.tab}
-              >
+              <ClaySurface surface={active ? "inset" : "clay"} radius={16} style={styles.tab}>
                 <View style={{ position: "relative" }}>
                   <Icon size={20} color={active ? colors.primary : colors.mutedForeground} />
-                  {((role === "owner" && item.to === "/owner/requests" && hasPendingRequests) || (item.to.endsWith("/messages") && hasUnreadChat)) ? <View style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.destructive, borderWidth: 1, borderColor: colors.background }} /> : null}
+                  {showDot ? (
+                    <View style={{ position: "absolute", top: -3, right: -5, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.destructive, borderWidth: 1, borderColor: colors.background }} />
+                  ) : null}
                 </View>
                 <Text style={[styles.tabLabel, { color: active ? colors.primary : colors.mutedForeground }]}>
                   {item.label}
