@@ -535,8 +535,10 @@ BEGIN
     -- Get the previous confirmed reading for this tenancy (before the original reading)
     -- Include both the initial baseline and submitted monthly readings.
     -- Scope every candidate to v_tenancy.id; exclude the original reading itself.
-    -- Compare dates consistently: reading_month vs reading_month, or submitted_at vs submitted_at.
-    -- Never mix the two in a way that could select a later reading as the previous reading.
+    -- For monthly readings: compare reading_month with reading_month only, both non-NULL, candidate earlier.
+    -- For an initial baseline with NULL reading_month: compare submitted_at < original.submitted_at,
+    --   even when the original monthly reading has a non-NULL reading_month.
+    -- For an initial reading with non-NULL reading_month: compare month values when the original also has a non-NULL month.
     SELECT * INTO v_prev_reading
     FROM public.electricity_meters
     WHERE tenancy_id = v_tenancy.id
@@ -545,7 +547,7 @@ BEGIN
       AND id <> v_original_reading.id
       AND (
             (reading_month IS NOT NULL AND v_original_reading.reading_month IS NOT NULL AND reading_month < v_original_reading.reading_month)
-         OR (reading_month IS NULL AND v_original_reading.reading_month IS NULL AND submitted_at < v_original_reading.submitted_at)
+         OR (reading_month IS NULL AND submitted_at < v_original_reading.submitted_at)
       )
     ORDER BY reading_month DESC NULLS LAST, submitted_at DESC
     LIMIT 1;
