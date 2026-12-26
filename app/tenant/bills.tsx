@@ -216,22 +216,6 @@ export default function BillsScreen() {
             </ClayCard>
             <SheetRow label="Payment method" value={liveSelected.payment_method === "razorpay" ? "Online" : "Cash / manual"} />
             <SheetRow label="Status" value={liveSelected.status === "paid" ? "Paid" : "Pending"} />
-            {liveSelected.status === "pending" ? (
-              <ClayButton
-                variant="primary"
-                size="lg"
-                onPress={async () => {
-                  try {
-                    await db.markBillPaid(liveSelected.id, "manual");
-                    await load();
-                  } catch (e) {
-                    Alert.alert("Payment failed", e instanceof Error ? e.message : "Try again");
-                  }
-                }}
-              >
-                <BtnLabel color={colors.primaryForeground}>Pay {inr(liveSelected.total_amount)}</BtnLabel>
-              </ClayButton>
-            ) : null}
 
             {/* Reading correction section */}
             {liveSelected.status === "pending" && (

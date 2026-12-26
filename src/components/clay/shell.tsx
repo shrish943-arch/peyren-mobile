@@ -36,7 +36,7 @@ export function TopBar({ title, subtitle }: { title: string; subtitle?: string }
       if (active && !error) setHasParentUnread((count ?? 0) > 0);
     };
     void load();
-    const channel = supabase.channel(`parent-notifications:${user.id}`)
+    const channel = supabase.channel(`parent-notifications:${user.id}:${Math.random().toString(36).slice(2)}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${user.id}` }, () => { void load(); })
       .subscribe();
     return () => { active = false; void supabase.removeChannel(channel); };

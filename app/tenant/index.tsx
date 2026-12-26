@@ -265,23 +265,6 @@ export default function TenantHome() {
                 <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.primaryForeground }}>{inr(current.electricity_charge)}</Text>
               </View>
             </View>
-            {current.status === "pending" ? (
-              <View style={{ marginTop: 16 }}>
-                <ClayButton
-                  size="lg"
-                  onPress={async () => {
-                    try {
-                      await db.markBillPaid(current.id, "manual");
-                      await load();
-                    } catch (e) {
-                      Alert.alert("Payment failed", e instanceof Error ? e.message : "Try again");
-                    }
-                  }}
-                >
-                  <BtnLabel color={colors.primary}>Mark as paid (manual)</BtnLabel>
-                </ClayButton>
-              </View>
-            ) : null}
           </ClayCard>
         ) : (
           <ClayCard style={{ marginBottom: 16 }}>

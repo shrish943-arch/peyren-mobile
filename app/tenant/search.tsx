@@ -123,13 +123,13 @@ export default function SearchScreen() {
       <Screen>
         <ScreenTitle
           title="Search a building"
-          subtitle="Match name, address, city, PIN or building code."
+          subtitle="Enter the exact building code."
         />
 
         <ClayCard style={{ gap: 12 }}>
           <ClayInput
-            label="Search"
-            placeholder="e.g. Sunrise, Mumbai, SUNR42"
+            label="Building code"
+            placeholder="e.g. SUNR42"
             value={query}
             onChangeText={setQuery}
             onSubmitEditing={runSearch}

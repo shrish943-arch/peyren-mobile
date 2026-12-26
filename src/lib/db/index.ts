@@ -54,7 +54,7 @@ export async function searchBuildings(query: string) {
   if (!q) return [] as BuildingSearchResult[];
   // Use the secure RPC instead of directly querying the buildings table.
   // The public building-table search policy has been removed; only the RPC is available.
-  const { data, error } = await supabase.rpc("search_building_by_code", { p_text: q });
+  const { data, error } = await supabase.rpc("search_building_by_code", { p_building_code: q });
   if (error) throw error;
   return ((data ?? []) as BuildingSearchResult[]).map((b) => ({
     id: b.id,
