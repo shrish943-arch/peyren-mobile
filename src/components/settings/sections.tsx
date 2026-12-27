@@ -27,6 +27,7 @@ import { ChoiceChip, FieldLabel, HelpLinkRow, SettingsCard, ToggleRow } from "@/
 import type { Plan, PlanLimits, SubscriptionWithPlan, UserRole } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
+import { supabase } from "@/lib/supabase";
 import * as db from "@/lib/db";
 import { formatPhoneDisplay, inr, planFeatureList } from "@/lib/format";
 import { initials } from "@/lib/theme";
@@ -442,7 +443,9 @@ export function SecuritySettings({ onSignedOut }: { onSignedOut: () => void }) {
 
 export function NotificationSettings({ role }: { role: UserRole }) {
   const { colors } = useAppState();
+  const { user } = useAuth();
   const [prefs, setPrefs] = useState<NotifPrefs>(DEFAULT_NOTIFS);
+  const [phonePrefs, setPhonePrefs] = useState<{ chat_alerts: boolean; reading_reminders: boolean }>({ chat_alerts: true, reading_reminders: true });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -451,14 +454,39 @@ export function NotificationSettings({ role }: { role: UserRole }) {
         const stored = await AsyncStorage.getItem(NOTIF_KEY);
         if (stored) setPrefs({ ...DEFAULT_NOTIFS, ...JSON.parse(stored) });
       } catch {}
+      if (user) {
+        try {
+          const { data, error } = await supabase
+            .from("notification_preferences")
+            .select("chat_alerts, reading_reminders")
+            .eq("user_id", user.id)
+            .maybeSingle();
+          if (!error && data) {
+            setPhonePrefs({ chat_alerts: Boolean(data.chat_alerts), reading_reminders: Boolean(data.reading_reminders) });
+          }
+        } catch {}
+      }
       setLoading(false);
     })();
-  }, []);
+  }, [user]);
 
   const updatePref = (key: keyof NotifPrefs, value: boolean) => {
     const next = { ...prefs, [key]: value };
     setPrefs(next);
     AsyncStorage.setItem(NOTIF_KEY, JSON.stringify(next)).catch(() => {});
+  };
+
+  const savePhonePref = async (key: "chat_alerts" | "reading_reminders", value: boolean) => {
+    if (!user) return;
+    setPhonePrefs((prev) => ({ ...prev, [key]: value }));
+    const { error } = await supabase.rpc("set_notification_prefs", {
+      p_chat: key === "chat_alerts" ? value : phonePrefs.chat_alerts,
+      p_reminders: key === "reading_reminders" ? value : phonePrefs.reading_reminders,
+    });
+    if (error) {
+      if (__DEV__) console.warn("[NotificationSettings] set_notification_prefs failed", error);
+      setPhonePrefs((prev) => ({ ...prev, [key]: !value }));
+    }
   };
 
   if (loading) return <Text style={{ ...styles.hint,  color: colors.mutedForeground  }}>Loading...</Text>;
@@ -481,6 +509,11 @@ export function NotificationSettings({ role }: { role: UserRole }) {
         <ToggleRow label="Maintenance updates" description="Updates on maintenance requests" checked={prefs.maintenance_updates} onChange={(v) => updatePref("maintenance_updates", v)} />
         <ToggleRow label="Tenant joined" description="New tenant join requests" checked={prefs.tenant_joined} onChange={(v) => updatePref("tenant_joined", v)} />
         <ToggleRow label="App updates" description="New features and announcements" checked={prefs.app_updates} onChange={(v) => updatePref("app_updates", v)} />
+      </SettingsCard>
+
+      <SettingsCard title="Phone alerts" subtitle="Receive alerts on your phone.">
+        <ToggleRow label="Chat alerts" description="New messages and conversation updates" checked={phonePrefs.chat_alerts} onChange={(v) => void savePhonePref("chat_alerts", v)} />
+        <ToggleRow label="Reading reminders" description="Reminders to submit meter readings" checked={phonePrefs.reading_reminders} onChange={(v) => void savePhonePref("reading_reminders", v)} />
       </SettingsCard>
 
       {role === "owner" && (

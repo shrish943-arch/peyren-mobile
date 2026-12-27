@@ -31,7 +31,6 @@ export function TopBar({ title, subtitle }: { title: string; subtitle?: string }
         .from("notifications")
         .select("id", { count: "exact", head: true })
         .eq("user_id", user.id)
-        .eq("type", "app_updates")
         .is("read_at", null);
       if (active && !error) setHasParentUnread((count ?? 0) > 0);
     };
