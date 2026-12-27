@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import { useEffect, useRef } from "react";
 import * as Notifications from "expo-notifications";
 import * as Device from "expo-device";
 import { useRouter } from "expo-router";
@@ -66,7 +67,9 @@ export async function registerPushToken(userId: string): Promise<string | null> 
 
   let token: string | null = null;
   try {
-    const { data } = await Notifications.getExpoPushTokenAsync();
+    const { data } = await Notifications.getExpoPushTokenAsync({
+      projectId: "2b40559e-dbb9-49bc-b137-25723c343979",
+    });
     token = data;
   } catch (e) {
     if (__DEV__) console.warn("[push] getExpoPushTokenAsync failed", e);
@@ -102,14 +105,19 @@ export async function unregisterPushToken(token?: string | null): Promise<void> 
 
 export function usePushRegistration() {
   const { user } = useAuth();
-  return { user };
+
+  useEffect(() => {
+    if (!user) return;
+    void registerPushToken(user.id).catch(() => {});
+  }, [user]);
 }
 
 export function usePushTapHandler() {
   const router = useRouter();
-  const { profile } = useAuth();
+  const { profile, loading: authLoading } = useAuth();
   const { colors } = useAppState();
   const role = profile?.role ?? "tenant";
+  const handled = useRef(false);
 
   const handleResponse = (response: Notifications.NotificationResponse) => {
     const data = parsePushData(response.notification.request.content.data);
@@ -125,15 +133,25 @@ export function usePushTapHandler() {
     void router.push(data.route);
   };
 
-  // Foreground / background (app already open)
-  const responseListener = Notifications.addNotificationResponseReceivedListener(handleResponse);
+  useEffect(() => {
+    // Wait until the user profile has loaded before routing.
+    if (authLoading || !profile) return;
 
-  // Closed / killed (app launched from notification)
-  Notifications.getLastNotificationResponseAsync().then((response) => {
-    if (response) handleResponse(response);
-  });
+    // Foreground / background (app already open)
+    const responseListener = Notifications.addNotificationResponseReceivedListener(handleResponse);
 
-  return () => {
-    responseListener.remove();
-  };
+    // Closed / killed (app launched from notification) — handle only once.
+    if (!handled.current) {
+      handled.current = true;
+      Notifications.getLastNotificationResponseAsync().then((response) => {
+        if (response) handleResponse(response);
+      });
+    }
+
+    return () => {
+      responseListener.remove();
+    };
+  }, [authLoading, profile, role, handleResponse]);
+
+  return () => {};
 }

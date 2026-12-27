@@ -15,7 +15,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useState, Component, ErrorInfo, ReactNode } from "react";
 import { AppStateProvider, useAppState } from "@/lib/app-state";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
-import { usePushTapHandler } from "@/lib/push-notifications";
+import { usePushRegistration, usePushTapHandler } from "@/lib/push-notifications";
 
 // react-native-svg imports Node's `buffer`; provide the polyfill for Expo Go.
 if (typeof (globalThis as unknown as { Buffer?: typeof Buffer }).Buffer === "undefined") {
@@ -76,6 +76,7 @@ function ThemedStack() {
   }, [hydrated, authLoading]);
 
   usePushTapHandler();
+  usePushRegistration();
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background, width: "100%", maxWidth: "100%" }}>
