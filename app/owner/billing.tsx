@@ -35,10 +35,18 @@ export default function BillingScreen() {
   const [tenancyTenants, setTenancyTenants] = useState<Record<string, Tenant | null>>({});
   const [tenancyFlats, setTenancyFlats] = useState<Record<string, Flat | null>>({});
   const [tenancyBuildings, setTenancyBuildings] = useState<Record<string, Building | null>>({});
+  const [tenancyStatuses, setTenancyStatuses] = useState<Record<string, string>>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const appStateRef = useRef<AppStateStatus | null>(null);
   const [receiptOpen, setReceiptOpen] = useState<OldDuePayment | null>(null);
   const [paidBillOpen, setPaidBillOpen] = useState<Bill | null>(null);
+  const [recordDueId, setRecordDueId] = useState<string | null>(null);
+  const [recordAmount, setRecordAmount] = useState("");
+  const [recordDate, setRecordDate] = useState("");
+  const [recordSaving, setRecordSaving] = useState(false);
+  const [recordConfirmOpen, setRecordConfirmOpen] = useState(false);
+  const [recordError, setRecordError] = useState<string | null>(null);
 
   const load = useCallback(async (isRefresh = false) => {
     if (!user) return;
@@ -74,18 +82,21 @@ export default function BillingScreen() {
       }));
       setReadingStatuses(statusMap);
 
-      // Load old dues for all active tenancies of this owner
-      const tenancies = await db.getActiveTenanciesForOwner(user.id);
+      // Load old dues for ALL tenancies (active and moved-out) of this owner
+      const tenancies = await db.getAllTenanciesForOwner(user.id);
       const allDues: OldDueWithPayments[] = [];
       const tenMap: Record<string, Tenant | null> = {};
       const flatMap: Record<string, Flat | null> = {};
       const bldMap: Record<string, Building | null> = {};
+      const tenancyStatusMap: Record<string, string> = {};
       for (const t of tenancies) {
         try {
           const dues = await db.listOldDuesForTenancy(t.id);
+          if (dues.length === 0) continue;
           allDues.push(...dues);
           const tenantRow = await db.getTenant(t.tenant_id);
           tenMap[t.id] = tenantRow ?? null;
+          tenancyStatusMap[t.id] = t.status;
           if (t.flat_id) {
             const f = await db.getFlat(t.flat_id);
             flatMap[t.id] = f ?? null;
@@ -107,8 +118,9 @@ export default function BillingScreen() {
       setTenancyTenants(tenMap);
       setTenancyFlats(flatMap);
       setTenancyBuildings(bldMap);
+      setTenancyStatuses(tenancyStatusMap);
     } catch (e) {
-      if (__DEV__) console.warn(e);
+      setLoadError(e instanceof Error ? e.message : "Failed to load billing data.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -134,6 +146,81 @@ export default function BillingScreen() {
     return () => { sub.remove(); };
   }, [load]);
 
+  const handleRecordPayment = async (dueId: string) => {
+    const due = oldDues.find((d) => d.id === dueId);
+    if (!due) return;
+    const amount = Number(recordAmount);
+    const balance = due.amount - due.amount_paid;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setRecordError("Enter a valid amount greater than 0.");
+      return;
+    }
+    if (amount > balance) {
+      setRecordError(`Amount cannot exceed the balance of ${inr(balance)}.`);
+      return;
+    }
+    const paidOn = recordDate;
+    if (!paidOn || !/^\d{2}\/\d{2}\/\d{4}$/.test(paidOn)) {
+      setRecordError("Enter a valid date (DD/MM/YYYY).");
+      return;
+    }
+    const [dd, mm, yyyy] = paidOn.split("/").map(Number);
+    const paidDate = new Date(yyyy, mm - 1, dd);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (isNaN(paidDate.getTime()) || paidDate > today) {
+      setRecordError("Date cannot be invalid or in the future.");
+      return;
+    }
+    const paidOnIso = `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    setRecordDueId(null);
+    setRecordConfirmOpen(true);
+  };
+
+  const confirmRecordPayment = async () => {
+    if (!recordDueId) return;
+    const due = oldDues.find((d) => d.id === recordDueId);
+    if (!due) return;
+    const amount = Number(recordAmount);
+    const balance = due.amount - due.amount_paid;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setRecordError("Enter a valid amount greater than 0.");
+      return;
+    }
+    if (amount > balance) {
+      setRecordError(`Amount cannot exceed the balance of ${inr(balance)}.`);
+      return;
+    }
+    const paidOn = recordDate;
+    if (!paidOn || !/^\d{2}\/\d{2}\/\d{4}$/.test(paidOn)) {
+      setRecordError("Enter a valid date (DD/MM/YYYY).");
+      return;
+    }
+    const [dd, mm, yyyy] = paidOn.split("/").map(Number);
+    const paidDate = new Date(yyyy, mm - 1, dd);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (isNaN(paidDate.getTime()) || paidDate > today) {
+      setRecordError("Date cannot be invalid or in the future.");
+      return;
+    }
+    const paidOnIso = `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    setRecordSaving(true);
+    try {
+      await db.recordOldDuePayment({ dueId: recordDueId, amount, paidOn: paidOnIso });
+      await load();
+      setRecordDueId(null);
+      setRecordAmount("");
+      setRecordDate("");
+      setRecordConfirmOpen(false);
+      setRecordError(null);
+    } catch (e) {
+      setRecordError(e instanceof Error ? e.message : "Failed to record payment.");
+    } finally {
+      setRecordSaving(false);
+    }
+  };
+
   const liveActive = active ? bills.find((b) => b.id === active.id) ?? active : null;
   const collected = bills.filter((b) => b.status === "paid").reduce((a, b) => a + b.total_amount, 0);
   const total = bills.reduce((a, b) => a + b.total_amount, 0);
@@ -149,7 +236,7 @@ export default function BillingScreen() {
 
   // Tenants with old dues balance (accepted dues with outstanding)
   const tenantsWithBalance = useMemo(() => {
-    const byTenancy: Record<string, { tenancyId: string; tenant: Tenant | null; flat: Flat | null; building: Building | null; balance: number; dues: OldDueWithPayments[] }> = {};
+    const byTenancy: Record<string, { tenancyId: string; tenant: Tenant | null; flat: Flat | null; building: Building | null; status: string; balance: number; dues: OldDueWithPayments[] }> = {};
     for (const d of acceptedDues) {
       const existing = byTenancy[d.tenancy_id];
       const balance = d.amount - d.amount_paid;
@@ -162,13 +249,19 @@ export default function BillingScreen() {
           tenant: tenancyTenants[d.tenancy_id] ?? null,
           flat: tenancyFlats[d.tenancy_id] ?? null,
           building: tenancyBuildings[d.tenancy_id] ?? null,
+          status: tenancyStatuses[d.tenancy_id] ?? "",
           balance,
           dues: [d],
         };
       }
     }
     return Object.values(byTenancy).filter((t) => t.balance > 0);
-  }, [acceptedDues, tenancyTenants, tenancyFlats, tenancyBuildings]);
+  }, [acceptedDues, tenancyTenants, tenancyFlats, tenancyBuildings, tenancyStatuses]);
+
+  const selectedDue = useMemo(() => {
+    if (!receiptOpen) return null;
+    return oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen.id)) ?? null;
+  }, [receiptOpen, oldDues]);
 
   // All payment bills across old dues, newest first
   const allPaymentBills = useMemo(() => {
@@ -193,6 +286,19 @@ export default function BillingScreen() {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background, justifyContent: "center", alignItems: "center" }}>
         <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.background, justifyContent: "center", alignItems: "center", padding: 16 }}>
+        <Text style={{ fontFamily: "Nunito_500Medium", color: "#E11D48", textAlign: "center" }}>
+          {loadError}
+        </Text>
+        <ClayButton variant="primary" size="lg" style={{ marginTop: 16 }} onPress={() => { setLoadError(null); void load(true); }}>
+          <BtnLabel>Retry</BtnLabel>
+        </ClayButton>
       </View>
     );
   }
@@ -380,31 +486,35 @@ export default function BillingScreen() {
                 No outstanding old dues
               </Text>
             ) : (
-              tenantsWithBalance.map((t) => (
-                <ClayCard key={t.tenancyId} style={{ marginBottom: 12 }}>
-                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                    <View>
-                      <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>
-                        {t.tenant?.full_name ?? "Tenant"} · Flat {t.flat?.flat_number ?? "—"}
-                      </Text>
-                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}>
-                        {t.building?.name ?? ""}
-                      </Text>
-                    </View>
-                    <View style={{ alignItems: "flex-end" }}>
-                      <Text style={{ fontFamily: "Baloo2_800ExtraBold", color: colors.foreground }}>{inr(t.balance)}</Text>
-                    </View>
-                  </View>
-                  {t.dues.map((d) => (
-                    <View key={d.id} style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.muted + "33" }}>
-                      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                        <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>{formatDate(d.created_at)}</Text>
-                        <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{inr(d.amount - d.amount_paid)}</Text>
+              tenantsWithBalance.map((t) => {
+                const isMovedOut = t.status === "ended" || Boolean(t.status && t.status !== "active");
+                const displayName = t.tenant?.full_name ?? "Former tenant";
+                return (
+                  <ClayCard key={t.tenancyId} style={{ marginBottom: 12 }}>
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                      <View>
+                        <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>
+                          {displayName} · Flat {t.flat?.flat_number ?? "—"}
+                        </Text>
+                        <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}>
+                          {t.building?.name ?? ""} {isMovedOut ? "· Moved out" : ""}
+                        </Text>
+                      </View>
+                      <View style={{ alignItems: "flex-end" }}>
+                        <Text style={{ fontFamily: "Baloo2_800ExtraBold", color: colors.foreground }}>{inr(t.balance)}</Text>
                       </View>
                     </View>
-                  ))}
-                </ClayCard>
-              ))
+                    {t.dues.map((d) => (
+                      <View key={d.id} style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.muted + "33" }}>
+                        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                          <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>{formatDate(d.created_at)}</Text>
+                          <Text style={{ fontFamily: "Baloo2_800ExtraBold", color: colors.foreground }}>{inr(d.amount - d.amount_paid)}</Text>
+                        </View>
+                      </View>
+                    ))}
+                  </ClayCard>
+                );
+              })
             )}
 
             <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground, marginTop: 24 }}>Payment bills</Text>
@@ -428,6 +538,61 @@ export default function BillingScreen() {
                   </ClayCard>
                 </Pressable>
               ))
+            )}
+
+            {recordDueId && (
+              <ClayCard style={{ marginTop: 24 }}>
+                <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground, marginBottom: 12 }}>
+                  Record amount received
+                </Text>
+                {recordError && (
+                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: "#E11D48", marginBottom: 8 }}>
+                    {recordError}
+                  </Text>
+                )}
+                <ClayInput
+                  label="Amount received"
+                  keyboardType="number-pad"
+                  value={recordAmount}
+                  onChangeText={setRecordAmount}
+                  editable={!recordSaving}
+                  error={recordError ? "Enter a valid amount" : undefined}
+                />
+                <ClayInput
+                  label="Date of payment (DD/MM/YYYY)"
+                  value={recordDate}
+                  onChangeText={setRecordDate}
+                  editable={!recordSaving}
+                  error={recordError ? "Enter a valid date" : undefined}
+                />
+                <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+                  <ClayButton
+                    variant="ghost"
+                    size="lg"
+                    style={{ flex: 1 }}
+                    disabled={recordSaving}
+                    onPress={() => {
+                      setRecordDueId(null);
+                      setRecordAmount("");
+                      setRecordDate("");
+                      setRecordError(null);
+                    }}
+                  >
+                    <BtnLabel>Cancel</BtnLabel>
+                  </ClayButton>
+                  <ClayButton
+                    variant="primary"
+                    size="lg"
+                    style={{ flex: 1 }}
+                    disabled={recordSaving || !recordDueId}
+                    onPress={() => {
+                      if (recordDueId) handleRecordPayment(recordDueId);
+                    }}
+                  >
+                    <BtnLabel color={colors.primaryForeground}>{recordSaving ? "Recording…" : "Confirm"}</BtnLabel>
+                  </ClayButton>
+                </View>
+              </ClayCard>
             )}
           </>
         )}
@@ -558,24 +723,50 @@ export default function BillingScreen() {
         ) : null}
       </ClaySheet>
 
-      <PaymentBill
-        open={receiptOpen !== null}
-        onClose={() => setReceiptOpen(null)}
-        payment={receiptOpen!}
-        due={oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen?.id))!}
-        buildingName={tenancyBuildings[oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen?.id))?.tenancy_id ?? ""]?.name ?? ""}
-        flatNumber={tenancyFlats[oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen?.id))?.tenancy_id ?? ""]?.flat_number ?? ""}
-        tenantName={tenancyTenants[oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen?.id))?.tenancy_id ?? ""]?.full_name ?? ""}
-      />
+      {receiptOpen && selectedDue && (
+        <PaymentBill
+          open={true}
+          onClose={() => setReceiptOpen(null)}
+          payment={receiptOpen}
+          due={selectedDue}
+          buildingName={tenancyBuildings[selectedDue.tenancy_id]?.name ?? ""}
+          flatNumber={tenancyFlats[selectedDue.tenancy_id]?.flat_number ?? ""}
+          tenantName={tenancyTenants[selectedDue.tenancy_id]?.full_name ?? ""}
+        />
+      )}
 
-      <PaidBill
-        open={paidBillOpen !== null}
-        onClose={() => setPaidBillOpen(null)}
-        bill={paidBillOpen!}
-        buildingName={buildingsByFlat[paidBillOpen?.flat_id ?? ""]?.name ?? ""}
-        flatNumber={flatById[paidBillOpen?.flat_id ?? ""]?.flat_number ?? ""}
-        tenantName={tenants.find((t) => t.id === paidBillOpen?.tenant_id)?.full_name ?? ""}
-      />
+      {paidBillOpen && (
+        <PaidBill
+          open={Boolean(paidBillOpen)}
+          onClose={() => setPaidBillOpen(null)}
+          bill={paidBillOpen}
+          buildingName={buildingsByFlat[paidBillOpen.flat_id ?? ""]?.name ?? ""}
+          flatNumber={flatById[paidBillOpen.flat_id ?? ""]?.flat_number ?? ""}
+          tenantName={tenants.find((t) => t.id === paidBillOpen.tenant_id)?.full_name ?? ""}
+        />
+      )}
+
+      {recordConfirmOpen && (
+        <ClaySheet
+          open={recordConfirmOpen}
+          onClose={() => setRecordConfirmOpen(false)}
+          title="Confirm payment"
+          subtitle="Review before saving"
+        >
+          <View style={{ gap: 14 }}>
+            <SheetRow label="Amount received" value={inr(Number(recordAmount))} />
+            <SheetRow label="Date of payment" value={recordDate} />
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+              <ClayButton variant="ghost" size="lg" style={{ flex: 1 }} onPress={() => setRecordConfirmOpen(false)}>
+                <BtnLabel>Go back</BtnLabel>
+              </ClayButton>
+              <ClayButton variant="primary" size="lg" style={{ flex: 1 }} disabled={recordSaving} onPress={confirmRecordPayment}>
+                <BtnLabel color={colors.primaryForeground}>{recordSaving ? "Recording…" : "Confirm"}</BtnLabel>
+              </ClayButton>
+            </View>
+          </View>
+        </ClaySheet>
+      )}
     </ScrollView>
   );
 }

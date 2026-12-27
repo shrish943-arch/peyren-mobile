@@ -28,6 +28,8 @@ export function PaymentBill({
 }: PaymentBillProps) {
   const { colors } = useAppState();
 
+  if (!payment || !due) return null;
+
   const shareText = `Payment bill OD-${payment.receipt_no ?? payment.id}\nPayment date: ${formatDate(payment.paid_on ?? payment.created_at)}\nBuilding: ${buildingName}\nFlat: ${flatNumber}\nTenant: ${tenantName}\nDue: ${due.description}\nOriginal amount: ${inr(due.amount)}\nAmount received: ${inr(payment.amount)}\nOutstanding: ${inr(payment.balance_after ?? 0)}`;
 
   return (

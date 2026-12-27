@@ -54,6 +54,11 @@ export default function TenantDetail() {
   const [recordConfirmOpen, setRecordConfirmOpen] = useState(false);
   const [moveOutConfirmOpen, setMoveOutConfirmOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState<OldDuePayment | null>(null);
+
+  const selectedDue = useMemo(() => {
+    if (!receiptOpen) return null;
+    return oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen.id)) ?? null;
+  }, [receiptOpen, oldDues]);
   const appStateRef = useRef<AppStateStatus | null>(null);
 
   const load = useCallback(async () => {
@@ -813,15 +818,17 @@ export default function TenantDetail() {
       </ClaySheet>
 
       {/* Payment bill modal */}
-      <PaymentBill
-        open={receiptOpen !== null}
-        onClose={() => setReceiptOpen(null)}
-        payment={receiptOpen!}
-        due={oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen?.id))!}
-        buildingName={building?.name ?? ""}
-        flatNumber={flat?.flat_number ?? ""}
-        tenantName={tenant.full_name}
-      />
+      {receiptOpen && selectedDue && (
+        <PaymentBill
+          open={Boolean(receiptOpen)}
+          onClose={() => setReceiptOpen(null)}
+          payment={receiptOpen}
+          due={selectedDue}
+          buildingName={building?.name ?? ""}
+          flatNumber={flat?.flat_number ?? ""}
+          tenantName={tenant.full_name}
+        />
+      )}
     </ScrollView>
   );
 }

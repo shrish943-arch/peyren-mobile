@@ -27,6 +27,8 @@ export function PaidBill({
 }: PaidBillProps) {
   const { colors } = useAppState();
 
+  if (!bill) return null;
+
   const shareText = `Paid bill\nBuilding: ${buildingName}\nFlat: ${flatNumber}\nTenant: ${tenantName}\nMonth: ${bill.month}\nRent: ${inr(bill.rent_amount)}\nElectricity: ${inr(bill.electricity_charge)}\nTotal: ${inr(bill.total_amount)}\nPayment date: ${formatDate(bill.paid_at ?? bill.created_at)}\nMethod: ${bill.payment_method === "razorpay" ? "Online" : "Cash / manual"}`;
 
   return (

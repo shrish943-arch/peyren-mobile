@@ -83,6 +83,11 @@ export default function BillsScreen() {
     .reduce((a, d) => a + d.amount - d.amount_paid, 0);
   const liveSelected = selected ? mine.find((b) => b.id === selected.id) ?? selected : null;
 
+  const selectedDue = useMemo(() => {
+    if (!receiptOpen) return null;
+    return oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen.id)) ?? null;
+  }, [receiptOpen, oldDues]);
+
   const tenantPaymentBills = useMemo(() => {
     return oldDues.flatMap((d) =>
       d.payments.map((p) => ({ payment: p, due: d }))
@@ -328,24 +333,28 @@ export default function BillsScreen() {
         )}
       </Screen>
 
-      <PaymentBill
-        open={receiptOpen !== null}
-        onClose={() => setReceiptOpen(null)}
-        payment={receiptOpen!}
-        due={oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen?.id))!}
-        buildingName={flat?.flat_number ? `${building?.name ?? ""} · Flat ${flat.flat_number}` : building?.name ?? ""}
-        flatNumber={flat?.flat_number ?? ""}
-        tenantName={tenant?.full_name ?? ""}
-      />
+      {receiptOpen && selectedDue && (
+        <PaymentBill
+          open={Boolean(receiptOpen)}
+          onClose={() => setReceiptOpen(null)}
+          payment={receiptOpen}
+          due={selectedDue}
+          buildingName={flat?.flat_number ? `${building?.name ?? ""} · Flat ${flat.flat_number}` : building?.name ?? ""}
+          flatNumber={flat?.flat_number ?? ""}
+          tenantName={tenant?.full_name ?? ""}
+        />
+      )}
 
-      <PaidBill
-        open={paidBillOpen !== null}
-        onClose={() => setPaidBillOpen(null)}
-        bill={paidBillOpen!}
-        buildingName={flat?.flat_number ? `${building?.name ?? ""} · Flat ${flat.flat_number}` : building?.name ?? ""}
-        flatNumber={flat?.flat_number ?? ""}
-        tenantName={tenant?.full_name ?? ""}
-      />
+      {paidBillOpen && (
+        <PaidBill
+          open={Boolean(paidBillOpen)}
+          onClose={() => setPaidBillOpen(null)}
+          bill={paidBillOpen}
+          buildingName={flat?.flat_number ? `${building?.name ?? ""} · Flat ${flat.flat_number}` : building?.name ?? ""}
+          flatNumber={flat?.flat_number ?? ""}
+          tenantName={tenant?.full_name ?? ""}
+        />
+      )}
 
       <ClaySheet
         open={Boolean(liveSelected)}
