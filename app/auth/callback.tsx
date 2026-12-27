@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useAppState } from "@/lib/app-state";
 import { createSessionFromUrl } from "@/lib/google-auth";
 import { finishGoogleOAuthProfile } from "@/lib/finish-google-oauth";
+import { registerPushToken } from "@/lib/push-notifications";
 import { resolvePostAuthHref } from "@/lib/post-auth-redirect";
 import { supabase } from "@/lib/supabase";
 import type { UserRole } from "@/data/types";
@@ -57,6 +58,8 @@ export default function AuthCallbackScreen() {
           }
           const href = await resolvePostAuthHref(result.role, session.user.id);
           router.replace(href);
+          // Register push token after successful OAuth login (non-blocking).
+          void registerPushToken(session.user.id).catch(() => {});
           return;
         }
 
@@ -73,6 +76,8 @@ export default function AuthCallbackScreen() {
 
         const href = await resolvePostAuthHref((profile as { role: UserRole }).role, session.user.id);
         router.replace(href);
+        // Register push token after successful email login (non-blocking).
+        void registerPushToken(session.user.id).catch(() => {});
       } catch (e) {
         if (__DEV__) console.warn("[auth/callback]", e instanceof Error ? e.message : e);
         router.replace({ pathname: "/auth", params: { mode: "login", error: "auth_failed" } });

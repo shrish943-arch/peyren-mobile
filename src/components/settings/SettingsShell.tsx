@@ -35,6 +35,7 @@ import type { UserRole } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
 import { initials } from "@/lib/theme";
+import { unregisterPushToken } from "@/lib/push-notifications";
 
 export type SettingsSection =
   | "profile"
@@ -175,6 +176,7 @@ export function SettingsShell({ role }: { role: UserRole }) {
   };
 
   const handleLogout = async () => {
+    await unregisterPushToken();
     await signOut();
     router.replace("/");
   };

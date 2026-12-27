@@ -8,6 +8,7 @@ import { useAppState } from "@/lib/app-state";
 import { finishGoogleOAuthProfile } from "@/lib/finish-google-oauth";
 import { startGoogleOAuth } from "@/lib/google-auth";
 import { resolvePostAuthHref } from "@/lib/post-auth-redirect";
+import { registerPushToken } from "@/lib/push-notifications";
 import { supabase } from "@/lib/supabase";
 import type { UserRole } from "@/data/types";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -97,6 +98,8 @@ export default function AuthScreen() {
   const goAfterAuth = async (nextRole: UserRole, userId: string) => {
     const href = await resolvePostAuthHref(nextRole, userId);
     router.replace(href);
+    // Register push token after successful login (non-blocking).
+    void registerPushToken(userId).catch(() => {});
   };
 
   const continueWithGoogle = async () => {

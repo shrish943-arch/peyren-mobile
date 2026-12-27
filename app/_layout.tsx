@@ -15,6 +15,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useState, Component, ErrorInfo, ReactNode } from "react";
 import { AppStateProvider, useAppState } from "@/lib/app-state";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
+import { usePushTapHandler } from "@/lib/push-notifications";
 
 // react-native-svg imports Node's `buffer`; provide the polyfill for Expo Go.
 if (typeof (globalThis as unknown as { Buffer?: typeof Buffer }).Buffer === "undefined") {
@@ -67,12 +68,14 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 
 function ThemedStack() {
   const { colors, theme, hydrated } = useAppState();
-  const { loading: authLoading } = useAuth();
+  const { loading: authLoading, user } = useAuth();
 
   useEffect(() => {
     // Keep native splash visible until local state and Supabase auth/profile finish.
     if (hydrated && !authLoading) SplashScreen.hideAsync().catch(() => {});
   }, [hydrated, authLoading]);
+
+  usePushTapHandler();
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background, width: "100%", maxWidth: "100%" }}>

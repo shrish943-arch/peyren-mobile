@@ -31,6 +31,7 @@ import { supabase } from "@/lib/supabase";
 import * as db from "@/lib/db";
 import { formatPhoneDisplay, inr, planFeatureList } from "@/lib/format";
 import { initials } from "@/lib/theme";
+import { unregisterPushToken } from "@/lib/push-notifications";
 
 const NOTIF_KEY = "peyren-mobile-notif-prefs";
 const USER_PREFS_KEY = "peyren-mobile-user-prefs";
@@ -344,6 +345,7 @@ export function SecuritySettings({ onSignedOut }: { onSignedOut: () => void }) {
   };
 
   const handleSignOut = async () => {
+    await unregisterPushToken();
     await signOut();
     onSignedOut();
   };

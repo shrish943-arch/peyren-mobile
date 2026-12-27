@@ -62,6 +62,7 @@ expo-env.d.ts
 web-ref/
 android/app/debug.keystore
 android/app/peyren-release.keystore
+android/app/google-services.json
 android/keystore.properties
 keystore.properties
 peyren_flutter/
