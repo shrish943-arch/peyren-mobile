@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, AppState, AppStateStatus, Pressable, RefreshControl, ScrollView, Share, Text, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, AppStateStatus, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
-import { CalendarDays, Home, LogOut, MessageCircle, Receipt, Share as ShareIcon, Zap } from "lucide-react-native";
+import { CalendarDays, Home, LogOut, MessageCircle, Receipt, Zap } from "lucide-react-native";
 import { AreaTrend } from "@/components/charts";
 import { BtnLabel, ClayBadge, ClayButton, ClayCard, IconWell } from "@/components/clay/clay";
-import { ClaySheet, SheetRow } from "@/components/clay/sheet";
+import { ClaySheet } from "@/components/clay/sheet";
 import { Screen, TopBar } from "@/components/clay/shell";
+import { PaymentBill } from "@/components/old-dues/PaymentBill";
 import type { Bill, Flat, OldDuePayment, OldDueWithPayments } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import { useAuth } from "@/lib/auth-context";
@@ -407,7 +408,7 @@ export default function TenantHome() {
                           {due.payments.map((p) => (
                             <Pressable key={p.id} onPress={() => setReceiptOpen(p)}>
                               <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.primary, textDecorationLine: "underline" }}>
-                                Receipt OD-{p.receipt_no ?? p.id}
+                                Payment bill OD-{p.receipt_no ?? p.id}
                               </Text>
                             </Pressable>
                           ))}
@@ -421,35 +422,15 @@ export default function TenantHome() {
           )}
         </ClayCard>
       </Screen>
-      <ClaySheet
+      <PaymentBill
         open={receiptOpen !== null}
         onClose={() => setReceiptOpen(null)}
-        title="Receipt"
-        subtitle={`Receipt OD-${receiptOpen?.receipt_no ?? receiptOpen?.id}`}
-      >
-        {receiptOpen && (
-          <View style={{ gap: 14 }}>
-            <SheetRow label="Receipt number" value={`OD-${receiptOpen.receipt_no ?? receiptOpen.id}`} />
-            <SheetRow label="Payment date" value={formatDate(receiptOpen.paid_on ?? receiptOpen.created_at)} />
-            <SheetRow label="Building" value={building?.name ?? ""} />
-            <SheetRow label="Flat" value={flat?.flat_number ?? ""} />
-            <SheetRow label="Tenant" value={tenant?.full_name ?? ""} />
-            <SheetRow label="Due description" value={oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen.id))?.description ?? receiptOpen.due_id} />
-            <SheetRow label="Original amount" value={inr(receiptOpen.amount)} />
-            <SheetRow label="Amount received" value={inr(receiptOpen.amount)} />
-            <SheetRow label="Outstanding" value={inr(receiptOpen.balance_after ?? 0)} />
-            <View style={{ marginTop: 12 }}>
-              <ClayButton variant="primary" size="lg" onPress={() => {
-                const shareText = `Receipt OD-${receiptOpen.receipt_no ?? receiptOpen.id}\nPayment date: ${formatDate(receiptOpen.paid_on ?? receiptOpen.created_at)}\nBuilding: ${building?.name ?? ""}\nFlat: ${flat?.flat_number ?? ""}\nTenant: ${tenant?.full_name ?? ""}\nDue: ${receiptOpen.due_id}\nOriginal amount: ${inr(receiptOpen.amount)}\nAmount received: ${inr(receiptOpen.amount)}\nOutstanding: ${inr(receiptOpen.balance_after ?? 0)}`;
-                Share.share({ message: shareText });
-              }}>
-                <ShareIcon size={16} color={colors.primaryForeground} />
-                <BtnLabel color={colors.primaryForeground}>Share</BtnLabel>
-              </ClayButton>
-            </View>
-          </View>
-        )}
-      </ClaySheet>
+        payment={receiptOpen!}
+        due={oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen?.id))!}
+        buildingName={building?.name ?? ""}
+        flatNumber={flat?.flat_number ?? ""}
+        tenantName={tenant?.full_name ?? ""}
+      />
     </ScrollView>
   );
 }

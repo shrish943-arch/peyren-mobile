@@ -178,6 +178,7 @@ export interface Bill {
   status: BillStatus;
   payment_method: PaymentMethod;
   razorpay_payment_id: string | null;
+  paid_at: string | null;
   is_locked: boolean;
   is_immutable: boolean;
   billing_months_covered: string[];

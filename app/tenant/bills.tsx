@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, AppState, AppStateStatus, Pressable, RefreshControl, ScrollView, Share, Text, View } from "react-native";
-import { Download, Receipt, AlertCircle, Zap, Edit3, Share as ShareIcon } from "lucide-react-native";
-import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ClaySurface, IconWell, ScreenTitle } from "@/components/clay/clay";
+import { ActivityIndicator, Alert, AppState, AppStateStatus, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Download, Receipt, AlertCircle, Zap, Edit3 } from "lucide-react-native";
+import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ClaySurface, EmptyState, IconWell, ScreenTitle } from "@/components/clay/clay";
 import { ClaySheet, SheetRow } from "@/components/clay/sheet";
 import { Screen, TopBar } from "@/components/clay/shell";
+import { PaymentBill } from "@/components/old-dues/PaymentBill";
+import { PaidBill } from "@/components/bills/PaidBill";
 import type { Bill, OldDuePayment, OldDueWithPayments } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import * as db from "@/lib/db";
@@ -13,9 +15,12 @@ import { MeterPhotoPicker } from "@/components/tenant/MeterPhotoPicker";
 import type { MeterPhoto } from "@/lib/meter-photo";
 import { discardMeterPhoto, uploadMeterPhoto } from "@/lib/meter-photo";
 
+type Tab = "current" | "old-dues";
+
 export default function BillsScreen() {
   const { colors } = useAppState();
   const { tenant, flat, building, loading: tenantLoading } = useTenantSelf();
+  const [tab, setTab] = useState<Tab>("current");
   const [mine, setMine] = useState<Bill[]>([]);
   const [oldDues, setOldDues] = useState<OldDueWithPayments[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,6 +28,7 @@ export default function BillsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const appStateRef = useRef<AppStateStatus | null>(null);
   const [receiptOpen, setReceiptOpen] = useState<OldDuePayment | null>(null);
+  const [paidBillOpen, setPaidBillOpen] = useState<Bill | null>(null);
   // Reading correction state
   const [correctionPhoto, setCorrectionPhoto] = useState<MeterPhoto | null>(null);
   const [correctionValue, setCorrectionValue] = useState("");
@@ -31,6 +37,7 @@ export default function BillsScreen() {
   const load = useCallback(async (isRefresh = false) => {
     if (!tenant) {
       setMine([]);
+      setOldDues([]);
       setLoading(false);
       return;
     }
@@ -75,6 +82,14 @@ export default function BillsScreen() {
     .filter((d) => d.status === "accepted")
     .reduce((a, d) => a + d.amount - d.amount_paid, 0);
   const liveSelected = selected ? mine.find((b) => b.id === selected.id) ?? selected : null;
+
+  const tenantPaymentBills = useMemo(() => {
+    return oldDues.flatMap((d) =>
+      d.payments.map((p) => ({ payment: p, due: d }))
+    ).sort(
+      (a, b) => new Date(b.payment.created_at).getTime() - new Date(a.payment.created_at).getTime(),
+    );
+  }, [oldDues]);
 
   const submitCorrectedReading = async () => {
     if (!tenant) return;
@@ -144,64 +159,104 @@ export default function BillsScreen() {
       />
       <Screen>
         <ScreenTitle title="Bills" subtitle="Tap any bill for the full breakdown" />
-        <ClayCard primary>
-          <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, letterSpacing: 1.2, textTransform: "uppercase", color: colors.primaryForeground, opacity: 0.8 }}>
-            Outstanding
-          </Text>
-          <Text style={{ marginTop: 8, fontFamily: "Baloo2_800ExtraBold", fontSize: 32, color: colors.primaryForeground }}>{inr(outstanding)}</Text>
-          <Text style={{ marginTop: 4, color: colors.primaryForeground, opacity: 0.8 }}>
-            Across {mine.filter((b) => b.status === "pending").length} bill(s)
-          </Text>
-        </ClayCard>
-        {mine.map((bill) => (
-          <Pressable key={bill.id} onPress={() => setSelected(bill)}>
+
+        {/* Tabs */}
+        <View style={{ flexDirection: "row", marginBottom: 16, gap: 8 }}>
+          <ClayButton
+            variant={tab === "current" ? "primary" : "clay"}
+            size="lg"
+            onPress={() => setTab("current")}
+          >
+            <BtnLabel color={tab === "current" ? colors.primaryForeground : colors.foreground}>Current</BtnLabel>
+          </ClayButton>
+          <ClayButton
+            variant={tab === "old-dues" ? "primary" : "clay"}
+            size="lg"
+            onPress={() => setTab("old-dues")}
+          >
+            <BtnLabel color={tab === "old-dues" ? colors.primaryForeground : colors.foreground}>Old dues</BtnLabel>
+          </ClayButton>
+        </View>
+
+        {tab === "current" ? (
+          <>
+            <ClayCard primary>
+              <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, letterSpacing: 1.2, textTransform: "uppercase", color: colors.primaryForeground, opacity: 0.8 }}>
+                Outstanding
+              </Text>
+              <Text style={{ marginTop: 8, fontFamily: "Baloo2_800ExtraBold", fontSize: 32, color: colors.primaryForeground }}>{inr(outstanding)}</Text>
+              <Text style={{ marginTop: 4, color: colors.primaryForeground, opacity: 0.8 }}>
+                Across {mine.filter((b) => b.status === "pending").length} bill(s)
+              </Text>
+            </ClayCard>
+            {mine.length === 0 ? (
+              <EmptyState icon={<Receipt size={24} color={colors.mutedForeground} />} title="No bills yet" body="Your monthly bills will appear here." />
+            ) : (
+              mine.map((bill) => (
+                <Pressable key={bill.id} onPress={() => setSelected(bill)}>
+                  <ClayCard>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+                      <IconWell>
+                        <Receipt size={18} color={colors.mutedForeground} />
+                      </IconWell>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{monthLabel(bill.month)}</Text>
+                        <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
+                          {inr(bill.rent_amount)} rent · {bill.units ?? 0} units
+                        </Text>
+                        {(bill.billing_months_covered && bill.billing_months_covered.length > 1) && (
+                          <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.primary, marginTop: 2 }}>
+                            Electricity covers: {bill.billing_months_covered.join(" + ")}
+                          </Text>
+                        )}
+                        {bill.electricity_charge === 0 && bill.units === 0 && bill.units !== undefined && (
+                          <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.warning, marginTop: 2 }}>
+                            Reading Missed — electricity carried forward
+                          </Text>
+                        )}
+                      </View>
+                      <View style={{ alignItems: "flex-end" }}>
+                        <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{inr(bill.total_amount)}</Text>
+                        <ClayBadge tone={bill.status === "paid" ? "success" : "warning"}>{bill.status}</ClayBadge>
+                      </View>
+                    </View>
+                    {bill.status === "paid" && (
+                      <ClayButton
+                        variant="ghost"
+                        style={{ marginTop: 12 }}
+                        onPress={() => setPaidBillOpen(bill)}
+                      >
+                        <Receipt size={16} color={colors.foreground} />
+                        <BtnLabel>View paid bill</BtnLabel>
+                      </ClayButton>
+                    )}
+                  </ClayCard>
+                </Pressable>
+              ))
+            )}
+          </>
+        ) : (
+          <>
             <ClayCard>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
-                <IconWell>
-                  <Receipt size={18} color={colors.mutedForeground} />
-                </IconWell>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{monthLabel(bill.month)}</Text>
-                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
-                    {inr(bill.rent_amount)} rent · {bill.units ?? 0} units
-                  </Text>
-                  {(bill.billing_months_covered && bill.billing_months_covered.length > 1) && (
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.primary, marginTop: 2 }}>
-                      Electricity covers: {bill.billing_months_covered.join(" + ")}
-                    </Text>
-                  )}
-                  {bill.electricity_charge === 0 && bill.units === 0 && bill.units !== undefined && (
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.warning, marginTop: 2 }}>
-                      Reading Missed — electricity carried forward
-                    </Text>
-                  )}
-                </View>
-                <View style={{ alignItems: "flex-end" }}>
-                  <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{inr(bill.total_amount)}</Text>
-                  <ClayBadge tone={bill.status === "paid" ? "success" : "warning"}>{bill.status}</ClayBadge>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end" }}>
+                <View>
+                  <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 11, textTransform: "uppercase", color: colors.mutedForeground }}>Paid</Text>
+                  <Text style={{ marginTop: 4, fontFamily: "Baloo2_800ExtraBold", fontSize: 32, color: colors.foreground }}>{inr(oldDuesBalance)}</Text>
+                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>of accepted total</Text>
                 </View>
               </View>
             </ClayCard>
-          </Pressable>
-        ))}
-        {/* Old dues - separate from monthly bills */}
-        <ClayCard style={{ marginBottom: 16 }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", marginBottom: 12 }}>
-            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Old dues</Text>
-            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 18, color: colors.primary }}>
-              {inr(oldDuesBalance)}
-            </Text>
-          </View>
-          {oldDues.length === 0 ? (
-            <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>
-              No old dues
-            </Text>
-          ) : (
-            <>
-              <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 13, color: colors.mutedForeground, marginBottom: 8 }}>
-                Active dues
+
+            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground, marginTop: 24 }}>Outstanding</Text>
+            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 24, color: colors.foreground }}>{inr(oldDuesBalance)}</Text>
+
+            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground, marginTop: 24 }}>Your dues</Text>
+            {oldDues.length === 0 ? (
+              <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground, marginTop: 8 }}>
+                No old dues
               </Text>
-              {oldDues.filter((d) => d.status === "proposed" || d.status === "accepted").map((due) => (
+            ) : (
+              oldDues.filter((d) => d.status === "proposed" || d.status === "accepted").map((due) => (
                 <Pressable key={due.id} style={{ marginBottom: 12 }}>
                   <ClayCard>
                     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
@@ -235,7 +290,7 @@ export default function BillsScreen() {
                           {due.payments.map((p) => (
                             <Pressable key={p.id} onPress={() => setReceiptOpen(p)}>
                               <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.primary, textDecorationLine: "underline" }}>
-                                Receipt OD-{p.receipt_no ?? p.id}
+                                Payment bill OD-{p.receipt_no ?? p.id}
                               </Text>
                             </Pressable>
                           ))}
@@ -244,39 +299,54 @@ export default function BillsScreen() {
                     )}
                   </ClayCard>
                 </Pressable>
-              ))}
-            </>
-          )}
-        </ClayCard>
+              ))
+            )}
+
+            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground, marginTop: 24 }}>Payment bills</Text>
+            {tenantPaymentBills.length === 0 ? (
+              <EmptyState icon={<Receipt size={24} color={colors.mutedForeground} />} title="No payment bills yet" body="Your old dues payment bills will appear here." />
+            ) : (
+              tenantPaymentBills.map(({ payment, due }) => (
+                <Pressable key={payment.id} onPress={() => setReceiptOpen(payment)}>
+                  <ClayCard style={{ marginBottom: 12 }}>
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                      <View>
+                        <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>Payment bill OD-{payment.receipt_no ?? payment.id}</Text>
+                        <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}>
+                          {due.description} · {formatDate(payment.created_at)}
+                        </Text>
+                      </View>
+                      <View style={{ alignItems: "flex-end" }}>
+                        <Text style={{ fontFamily: "Baloo2_800ExtraBold", color: colors.foreground }}>{inr(payment.amount)}</Text>
+                      </View>
+                    </View>
+                  </ClayCard>
+                </Pressable>
+              ))
+            )}
+          </>
+        )}
       </Screen>
-      <ClaySheet
+
+      <PaymentBill
         open={receiptOpen !== null}
         onClose={() => setReceiptOpen(null)}
-        title="Receipt"
-        subtitle={`Receipt OD-${receiptOpen?.receipt_no ?? receiptOpen?.id}`}
-      >
-        {receiptOpen && (
-          <View style={{ gap: 14 }}>
-            <SheetRow label="Receipt number" value={`OD-${receiptOpen.receipt_no ?? receiptOpen.id}`} />
-            <SheetRow label="Payment date" value={formatDate(receiptOpen.paid_on ?? receiptOpen.created_at)} />
-            <SheetRow label="Building" value={flat?.flat_number ? `${building?.name ?? ""} · Flat ${flat.flat_number}` : building?.name ?? ""} />
-            <SheetRow label="Tenant" value={tenant?.full_name ?? ""} />
-            <SheetRow label="Due description" value={oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen.id))?.description ?? receiptOpen.due_id} />
-            <SheetRow label="Original amount" value={inr(receiptOpen.amount)} />
-            <SheetRow label="Amount received" value={inr(receiptOpen.amount)} />
-            <SheetRow label="Outstanding" value={inr(receiptOpen.balance_after ?? 0)} />
-            <View style={{ marginTop: 12 }}>
-              <ClayButton variant="primary" size="lg" onPress={() => {
-                const shareText = `Receipt OD-${receiptOpen.receipt_no ?? receiptOpen.id}\nPayment date: ${formatDate(receiptOpen.paid_on ?? receiptOpen.created_at)}\nBuilding: ${building?.name ?? ""}\nFlat: ${flat?.flat_number ?? ""}\nTenant: ${tenant?.full_name ?? ""}\nDue: ${receiptOpen.due_id}\nOriginal amount: ${inr(receiptOpen.amount)}\nAmount received: ${inr(receiptOpen.amount)}\nOutstanding: ${inr(receiptOpen.balance_after ?? 0)}`;
-                Share.share({ message: shareText });
-              }}>
-                <ShareIcon size={16} color={colors.primaryForeground} />
-                <BtnLabel color={colors.primaryForeground}>Share</BtnLabel>
-              </ClayButton>
-            </View>
-          </View>
-        )}
-      </ClaySheet>
+        payment={receiptOpen!}
+        due={oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen?.id))!}
+        buildingName={flat?.flat_number ? `${building?.name ?? ""} · Flat ${flat.flat_number}` : building?.name ?? ""}
+        flatNumber={flat?.flat_number ?? ""}
+        tenantName={tenant?.full_name ?? ""}
+      />
+
+      <PaidBill
+        open={paidBillOpen !== null}
+        onClose={() => setPaidBillOpen(null)}
+        bill={paidBillOpen!}
+        buildingName={flat?.flat_number ? `${building?.name ?? ""} · Flat ${flat.flat_number}` : building?.name ?? ""}
+        flatNumber={flat?.flat_number ?? ""}
+        tenantName={tenant?.full_name ?? ""}
+      />
+
       <ClaySheet
         open={Boolean(liveSelected)}
         onClose={() => setSelected(null)}
@@ -392,6 +462,16 @@ export default function BillsScreen() {
                   </>
                 ) : null}
               </ClayCard>
+            )}
+            {liveSelected.status === "paid" && (
+              <ClayButton
+                variant="ghost"
+                size="lg"
+                onPress={() => setPaidBillOpen(liveSelected)}
+              >
+                <Receipt size={16} color={colors.foreground} />
+                <BtnLabel>View paid bill</BtnLabel>
+              </ClayButton>
             )}
             <ClayButton size="lg">
               <Download size={16} color={colors.foreground} />

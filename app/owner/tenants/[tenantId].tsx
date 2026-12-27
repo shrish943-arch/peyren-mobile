@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, AppState, AppStateStatus, Image, Pressable, ScrollView, Share, Text, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, AppStateStatus, Image, Pressable, ScrollView, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ArrowLeft, Briefcase, FileText, Mail, Maximize2, MessageCircle, Phone, Receipt, Share as ShareIcon } from "lucide-react-native";
+import { ArrowLeft, Briefcase, FileText, Mail, Maximize2, MessageCircle, Phone, Receipt } from "lucide-react-native";
 import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ClaySurface, IconWell } from "@/components/clay/clay";
 import { ClaySheet, SheetRow } from "@/components/clay/sheet";
 import { Screen } from "@/components/clay/shell";
 import { GovernmentIdViewer } from "@/components/documents/GovernmentIdViewer";
 import { InitialBaselineCard } from "@/components/tenant/InitialBaselineCard";
 import { BaselineFullScreenViewer } from "@/components/tenant/BaselineFullScreenViewer";
+import { PaymentBill } from "@/components/old-dues/PaymentBill";
 import type { Bill, Building, ElectricityMeter, Flat, OldDuePayment, OldDueWithPayments, Tenant } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import * as db from "@/lib/db";
@@ -50,6 +51,7 @@ export default function TenantDetail() {
   const [recordAmount, setRecordAmount] = useState("");
   const [recordDate, setRecordDate] = useState("");
   const [recordSaving, setRecordSaving] = useState(false);
+  const [recordConfirmOpen, setRecordConfirmOpen] = useState(false);
   const [moveOutConfirmOpen, setMoveOutConfirmOpen] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState<OldDuePayment | null>(null);
   const appStateRef = useRef<AppStateStatus | null>(null);
@@ -237,22 +239,61 @@ export default function TenantDetail() {
       return;
     }
     const paidOnIso = `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
-    setRecordDueId(dueId);
+    setRecordDueId(null);
+    setRecordConfirmOpen(true);
+  };
+
+  const confirmRecordPayment = async () => {
+    if (!tenant || !recordDueId) return;
+    const due = oldDues.find((d) => d.id === recordDueId);
+    if (!due) return;
+    const amount = Number(recordAmount);
+    const balance = due.amount - due.amount_paid;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setAddError("Enter a valid amount greater than 0.");
+      return;
+    }
+    if (amount > balance) {
+      setAddError(`Amount cannot exceed the balance of ${inr(balance)}.`);
+      return;
+    }
+    const paidOn = recordDate;
+    if (!paidOn || !/^\d{2}\/\d{2}\/\d{4}$/.test(paidOn)) {
+      setAddError("Enter a valid date (DD/MM/YYYY).");
+      return;
+    }
+    const [dd, mm, yyyy] = paidOn.split("/").map(Number);
+    const paidDate = new Date(yyyy, mm - 1, dd);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (isNaN(paidDate.getTime()) || paidDate > today) {
+      setAddError("Date cannot be invalid or in the future.");
+      return;
+    }
+    const paidOnIso = `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
     setRecordSaving(true);
     try {
-      await db.recordOldDuePayment({ dueId, amount, paidOn: paidOnIso });
+      await db.recordOldDuePayment({ dueId: recordDueId, amount, paidOn: paidOnIso });
       const tenancy = await db.getActiveTenancyForTenant(tenant.id);
       if (tenancy) {
         const dues = await db.listOldDuesForTenancy(tenancy.id);
         setOldDues(dues);
+        // Find the newly recorded payment and open its payment bill
+        const newPayment = dues
+          .flatMap((d) => d.payments.map((p) => ({ due: d, payment: p })))
+          .find((x) => x.payment.amount === amount && x.payment.paid_on === paidOnIso);
+        if (newPayment) {
+          setReceiptOpen(newPayment.payment);
+        }
       }
+      setRecordDueId(null);
+      setRecordAmount("");
+      setRecordDate("");
+      setRecordConfirmOpen(false);
     } catch (e) {
       setAddError(e instanceof Error ? e.message : "Record payment failed");
     } finally {
       setRecordSaving(false);
-      setRecordDueId(null);
-      setRecordAmount("");
-      setRecordDate("");
     }
   };
 
@@ -527,7 +568,7 @@ export default function TenantDetail() {
                             onPress={() => setReceiptOpen(p)}
                           >
                             <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.primary, textDecorationLine: "underline" }}>
-                              Receipt OD-{p.receipt_no ?? p.id}
+                              Payment bill OD-{p.receipt_no ?? p.id}
                             </Text>
                           </Pressable>
                         ))}
@@ -554,9 +595,10 @@ export default function TenantDetail() {
                         size="sm"
                         disabled={recordSaving || recordDueId === due.id}
                         onPress={() => {
+                          const today = new Date();
+                          setRecordDate(`${String(today.getDate()).padStart(2, "0")}/${String(today.getMonth() + 1).padStart(2, "0")}/${today.getFullYear()}`);
                           setRecordDueId(due.id);
                           setRecordAmount("");
-                          setRecordDate("");
                           setAddError(null);
                         }}
                       >
@@ -701,6 +743,27 @@ export default function TenantDetail() {
         </View>
       </ClaySheet>
 
+      {/* Record payment confirmation */}
+      <ClaySheet
+        open={recordConfirmOpen}
+        onClose={() => setRecordConfirmOpen(false)}
+        title="Confirm payment"
+        subtitle="Review before saving"
+      >
+        <View style={{ gap: 14 }}>
+          <SheetRow label="Amount received" value={inr(Number(recordAmount))} />
+          <SheetRow label="Date of payment" value={recordDate} />
+          <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+            <ClayButton variant="ghost" size="lg" onPress={() => setRecordConfirmOpen(false)}>
+              <BtnLabel>Go back</BtnLabel>
+            </ClayButton>
+            <ClayButton variant="primary" size="lg" disabled={recordSaving} onPress={confirmRecordPayment}>
+              <BtnLabel color={colors.primaryForeground}>{recordSaving ? "Recording…" : "Confirm"}</BtnLabel>
+            </ClayButton>
+          </View>
+        </View>
+      </ClaySheet>
+
       {/* Cancel confirmation modal */}
       <ClaySheet
         open={cancelConfirmOpen}
@@ -749,36 +812,16 @@ export default function TenantDetail() {
         </View>
       </ClaySheet>
 
-      {/* Receipt modal */}
-      <ClaySheet
+      {/* Payment bill modal */}
+      <PaymentBill
         open={receiptOpen !== null}
         onClose={() => setReceiptOpen(null)}
-        title="Receipt"
-        subtitle={`Receipt OD-${receiptOpen?.receipt_no ?? receiptOpen?.id}`}
-      >
-        {receiptOpen && (
-          <View style={{ gap: 14 }}>
-            <SheetRow label="Receipt number" value={`OD-${receiptOpen.receipt_no ?? receiptOpen.id}`} />
-            <SheetRow label="Payment date" value={formatDate(receiptOpen.paid_on ?? receiptOpen.created_at)} />
-            <SheetRow label="Building" value={building?.name ?? ""} />
-            <SheetRow label="Flat" value={flat?.flat_number ?? ""} />
-            <SheetRow label="Tenant" value={tenant.full_name} />
-            <SheetRow label="Due description" value={oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen.id))?.description ?? receiptOpen.due_id} />
-            <SheetRow label="Original amount" value={inr(receiptOpen.amount)} />
-            <SheetRow label="Amount received" value={inr(receiptOpen.amount)} />
-            <SheetRow label="Outstanding" value={inr(receiptOpen.balance_after ?? 0)} />
-            <View style={{ marginTop: 12 }}>
-              <ClayButton variant="primary" size="lg" onPress={() => {
-                const shareText = `Receipt OD-${receiptOpen.receipt_no ?? receiptOpen.id}\nPayment date: ${formatDate(receiptOpen.paid_on ?? receiptOpen.created_at)}\nBuilding: ${building?.name ?? ""}\nFlat: ${flat?.flat_number ?? ""}\nTenant: ${tenant.full_name}\nDue: ${receiptOpen.due_id}\nOriginal amount: ${inr(receiptOpen.amount)}\nAmount received: ${inr(receiptOpen.amount)}\nOutstanding: ${inr(receiptOpen.balance_after ?? 0)}`;
-                Share.share({ message: shareText });
-              }}>
-                <ShareIcon size={16} color={colors.primaryForeground} />
-                <BtnLabel color={colors.primaryForeground}>Share</BtnLabel>
-              </ClayButton>
-            </View>
-          </View>
-        )}
-      </ClaySheet>
+        payment={receiptOpen!}
+        due={oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen?.id))!}
+        buildingName={building?.name ?? ""}
+        flatNumber={flat?.flat_number ?? ""}
+        tenantName={tenant.full_name}
+      />
     </ScrollView>
   );
 }
