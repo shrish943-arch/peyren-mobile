@@ -529,10 +529,12 @@ export async function cancelOldDue(dueId: string): Promise<void> {
 export async function recordOldDuePayment(input: {
   dueId: string;
   amount: number;
+  paidOn: string;
 }): Promise<void> {
   const { error } = await supabase.rpc("record_old_due_payment", {
     p_due_id: input.dueId,
     p_amount: input.amount,
+    p_paid_on: input.paidOn,
   });
   if (error) throw error;
 }

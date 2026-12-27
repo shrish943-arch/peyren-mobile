@@ -215,6 +215,9 @@ export interface OldDuePayment {
   id: string;
   due_id: string;
   amount: number;
+  paid_on: string | null;
+  balance_after: number | null;
+  receipt_no: string | null;
   created_at: string;
 }
 

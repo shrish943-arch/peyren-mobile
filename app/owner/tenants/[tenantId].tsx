@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Image, Pressable, ScrollView, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Alert, AppState, AppStateStatus, Image, Pressable, ScrollView, Share, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ArrowLeft, Briefcase, FileText, Mail, Maximize2, MessageCircle, Phone, Receipt } from "lucide-react-native";
+import { ArrowLeft, Briefcase, FileText, Mail, Maximize2, MessageCircle, Phone, Receipt, Share as ShareIcon } from "lucide-react-native";
 import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ClaySurface, IconWell } from "@/components/clay/clay";
-import { ClaySheet } from "@/components/clay/sheet";
+import { ClaySheet, SheetRow } from "@/components/clay/sheet";
 import { Screen } from "@/components/clay/shell";
 import { GovernmentIdViewer } from "@/components/documents/GovernmentIdViewer";
 import { InitialBaselineCard } from "@/components/tenant/InitialBaselineCard";
 import { BaselineFullScreenViewer } from "@/components/tenant/BaselineFullScreenViewer";
-import type { Bill, Building, ElectricityMeter, Flat, OldDueWithPayments, Tenant } from "@/data/types";
+import type { Bill, Building, ElectricityMeter, Flat, OldDuePayment, OldDueWithPayments, Tenant } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import * as db from "@/lib/db";
 import { createGovernmentIdSignedUrl, isPdfGovernmentId } from "@/lib/government-id";
@@ -45,10 +45,14 @@ export default function TenantDetail() {
   const [addError, setAddError] = useState<string | null>(null);
   const [cancelDueId, setCancelDueId] = useState<string | null>(null);
   const [cancelSaving, setCancelSaving] = useState(false);
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [recordDueId, setRecordDueId] = useState<string | null>(null);
   const [recordAmount, setRecordAmount] = useState("");
+  const [recordDate, setRecordDate] = useState("");
   const [recordSaving, setRecordSaving] = useState(false);
   const [moveOutConfirmOpen, setMoveOutConfirmOpen] = useState(false);
+  const [receiptOpen, setReceiptOpen] = useState<OldDuePayment | null>(null);
+  const appStateRef = useRef<AppStateStatus | null>(null);
 
   const load = useCallback(async () => {
     if (!tenantId) return;
@@ -122,6 +126,16 @@ export default function TenantDetail() {
     load();
   }, [load]);
 
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (next: AppStateStatus) => {
+      if (appStateRef.current === "background" && next === "active") {
+        void load();
+      }
+      appStateRef.current = next;
+    });
+    return () => { sub.remove(); };
+  }, [load]);
+
   const openGovernmentId = () => {
     if (govtIdUrl) setViewerOpen(true);
   };
@@ -188,7 +202,7 @@ export default function TenantDetail() {
         setOldDues(dues);
       }
     } catch (e) {
-      Alert.alert("Cancel failed", e instanceof Error ? e.message : "Try again");
+      setAddError(e instanceof Error ? e.message : "Cancel failed");
     } finally {
       setCancelSaving(false);
       setCancelDueId(null);
@@ -209,21 +223,36 @@ export default function TenantDetail() {
       setAddError(`Amount cannot exceed the balance of ${inr(balance)}.`);
       return;
     }
+    const paidOn = recordDate;
+    if (!paidOn || !/^\d{2}\/\d{2}\/\d{4}$/.test(paidOn)) {
+      setAddError("Enter a valid date (DD/MM/YYYY).");
+      return;
+    }
+    const [dd, mm, yyyy] = paidOn.split("/").map(Number);
+    const paidDate = new Date(yyyy, mm - 1, dd);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    if (isNaN(paidDate.getTime()) || paidDate > today) {
+      setAddError("Date cannot be invalid or in the future.");
+      return;
+    }
+    const paidOnIso = `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
     setRecordDueId(dueId);
     setRecordSaving(true);
     try {
-      await db.recordOldDuePayment({ dueId, amount });
+      await db.recordOldDuePayment({ dueId, amount, paidOn: paidOnIso });
       const tenancy = await db.getActiveTenancyForTenant(tenant.id);
       if (tenancy) {
         const dues = await db.listOldDuesForTenancy(tenancy.id);
         setOldDues(dues);
       }
     } catch (e) {
-      Alert.alert("Record payment failed", e instanceof Error ? e.message : "Try again");
+      setAddError(e instanceof Error ? e.message : "Record payment failed");
     } finally {
       setRecordSaving(false);
       setRecordDueId(null);
       setRecordAmount("");
+      setRecordDate("");
     }
   };
 
@@ -453,93 +482,93 @@ export default function TenantDetail() {
               No old dues
             </Text>
           ) : (
-            oldDues.map((due) => (
-              <ClayCard key={due.id} style={{ gap: 10 }}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                  <View>
-                    <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{due.description}</Text>
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}>
-                      {formatDate(due.created_at)}
+            <>
+              <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 13, color: colors.mutedForeground, marginBottom: 8 }}>
+                Active dues
+              </Text>
+              {oldDues.filter((d) => d.status === "proposed" || d.status === "accepted").map((due) => (
+                <ClayCard key={due.id} style={{ gap: 10 }}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                    <View>
+                      <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{due.description}</Text>
+                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}>
+                        {formatDate(due.created_at)}
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: "flex-end" }}>
+                      <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>
+                        {inr(due.amount - due.amount_paid)} / {inr(due.amount)}
+                      </Text>
+                      <ClayBadge
+                        tone={
+                          due.status === "accepted"
+                            ? "success"
+                            : "warning"
+                        }
+                      >
+                        {due.status}
+                      </ClayBadge>
+                    </View>
+                  </View>
+                  <View style={{ flexDirection: "row", gap: 10, marginTop: 6 }}>
+                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
+                      Paid: {inr(due.amount_paid)}
                     </Text>
                   </View>
-                  <View style={{ alignItems: "flex-end" }}>
-                    <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>
-                      {inr(due.amount - due.amount_paid)} / {inr(due.amount)}
-                    </Text>
-                    <ClayBadge
-                      tone={
-                        due.status === "accepted"
-                          ? "success"
-                          : due.status === "rejected"
-                            ? "danger"
-                            : due.status === "cancelled"
-                              ? "default"
-                              : "warning"
-                      }
-                    >
-                      {due.status}
-                    </ClayBadge>
+                  {due.payments.length > 0 && (
+                    <View style={{ marginTop: 6 }}>
+                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground }}>
+                        Payments:
+                      </Text>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 2 }}>
+                        {due.payments.map((p, i) => (
+                          <Pressable
+                            key={p.id}
+                            onPress={() => setReceiptOpen(p)}
+                          >
+                            <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.primary, textDecorationLine: "underline" }}>
+                              Receipt OD-{p.receipt_no ?? p.id}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+                    </View>
+                  )}
+                  <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+                    {due.amount_paid === 0 && (
+                      <ClayButton
+                        variant="danger"
+                        size="sm"
+                        disabled={cancelSaving || cancelDueId === due.id}
+                        onPress={() => {
+                          setCancelDueId(due.id);
+                          setCancelConfirmOpen(true);
+                        }}
+                      >
+                        <BtnLabel color={colors.destructive}>Cancel</BtnLabel>
+                      </ClayButton>
+                    )}
+                    {due.status === "accepted" && due.amount - due.amount_paid > 0 && (
+                      <ClayButton
+                        variant="primary"
+                        size="sm"
+                        disabled={recordSaving || recordDueId === due.id}
+                        onPress={() => {
+                          setRecordDueId(due.id);
+                          setRecordAmount("");
+                          setRecordDate("");
+                          setAddError(null);
+                        }}
+                      >
+                        <BtnLabel color={colors.primaryForeground}>Record amount received</BtnLabel>
+                      </ClayButton>
+                    )}
                   </View>
-                </View>
-                <View style={{ flexDirection: "row", gap: 10, marginTop: 6 }}>
-                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
-                    Paid: {inr(due.amount_paid)}
-                  </Text>
-                  {due.reject_reason && (
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.destructive }}>
-                      Rejected: {due.reject_reason}
-                    </Text>
-                  )}
-                </View>
-                {due.payments.length > 0 && (
-                  <View style={{ marginTop: 6 }}>
-                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground }}>
-                      Payments: {due.payments.map((p) => inr(p.amount)).join(" + ")}
-                    </Text>
-                  </View>
-                )}
-                <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
-                  {((due.status === "proposed" || due.status === "accepted") && due.amount_paid === 0) && (
-                    <ClayButton
-                      variant="danger"
-                      size="sm"
-                      disabled={cancelSaving || cancelDueId === due.id}
-                      onPress={() => {
-                        Alert.alert(
-                          "Cancel old due?",
-                          "Are you sure you want to cancel this old due?",
-                          [
-                            { text: "No", style: "cancel" },
-                            {
-                              text: "Yes, cancel",
-                              onPress: () => handleCancelOldDue(due.id),
-                            },
-                          ],
-                        );
-                      }}
-                    >
-                      <BtnLabel color={colors.destructive}>Cancel</BtnLabel>
-                    </ClayButton>
-                  )}
-                  {due.status === "accepted" && due.amount - due.amount_paid > 0 && (
-                    <ClayButton
-                      variant="primary"
-                      size="sm"
-                      disabled={recordSaving || recordDueId === due.id}
-                      onPress={() => {
-                        setRecordDueId(due.id);
-                        setRecordAmount("");
-                        setAddError(null);
-                      }}
-                    >
-                      <BtnLabel color={colors.primaryForeground}>Record payment</BtnLabel>
-                    </ClayButton>
-                  )}
-                </View>
-              </ClayCard>
-            ))
+                </ClayCard>
+              ))}
+            </>
           )}
-          {tenant.flat_id && (
+          {tenant.flat_id && !oldDues.some((d) => d.status === "accepted") && (
             <ClayButton
               variant="primary"
               size="lg"
@@ -631,24 +660,30 @@ export default function TenantDetail() {
         </View>
       </ClaySheet>
 
-      {/* Record payment modal */}
+      {/* Record amount received modal */}
       <ClaySheet
         open={Boolean(recordDueId)}
         onClose={() => {
           setRecordDueId(null);
           setRecordAmount("");
+          setRecordDate("");
           setAddError(null);
         }}
-        title="Record payment"
+        title="Record amount received"
         subtitle="Payment toward an accepted old due"
       >
         <View style={{ gap: 14 }}>
           <ClayInput
-            label="Amount (₹)"
+            label="Amount received (₹)"
             keyboardType="decimal-pad"
             placeholder="0"
             value={recordAmount}
             onChangeText={setRecordAmount}
+          />
+          <ClayInput
+            label="Date of payment (DD/MM/YYYY)"
+            value={recordDate}
+            onChangeText={setRecordDate}
           />
           {addError && (
             <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.destructive, marginTop: 4 }}>
@@ -661,8 +696,30 @@ export default function TenantDetail() {
             disabled={recordSaving}
             onPress={() => handleRecordPayment(recordDueId!)}
           >
-            <BtnLabel color={colors.primaryForeground}>{recordSaving ? "Recording…" : "Record payment"}</BtnLabel>
+            <BtnLabel color={colors.primaryForeground}>{recordSaving ? "Recording…" : "Record amount received"}</BtnLabel>
           </ClayButton>
+        </View>
+      </ClaySheet>
+
+      {/* Cancel confirmation modal */}
+      <ClaySheet
+        open={cancelConfirmOpen}
+        onClose={() => {
+          setCancelConfirmOpen(false);
+          setCancelDueId(null);
+        }}
+        title="Cancel old due"
+        subtitle="Are you sure you want to cancel this old due?"
+      >
+        <View style={{ gap: 14 }}>
+          <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+            <ClayButton variant="ghost" size="lg" onPress={() => setCancelConfirmOpen(false)}>
+              <BtnLabel>Go back</BtnLabel>
+            </ClayButton>
+            <ClayButton variant="danger" size="lg" disabled={cancelSaving} onPress={() => handleCancelOldDue(cancelDueId!)}>
+              <BtnLabel color={colors.destructive}>Cancel old due</BtnLabel>
+            </ClayButton>
+          </View>
         </View>
       </ClaySheet>
 
@@ -690,6 +747,37 @@ export default function TenantDetail() {
             </ClayButton>
           </View>
         </View>
+      </ClaySheet>
+
+      {/* Receipt modal */}
+      <ClaySheet
+        open={receiptOpen !== null}
+        onClose={() => setReceiptOpen(null)}
+        title="Receipt"
+        subtitle={`Receipt OD-${receiptOpen?.receipt_no ?? receiptOpen?.id}`}
+      >
+        {receiptOpen && (
+          <View style={{ gap: 14 }}>
+            <SheetRow label="Receipt number" value={`OD-${receiptOpen.receipt_no ?? receiptOpen.id}`} />
+            <SheetRow label="Payment date" value={formatDate(receiptOpen.paid_on ?? receiptOpen.created_at)} />
+            <SheetRow label="Building" value={building?.name ?? ""} />
+            <SheetRow label="Flat" value={flat?.flat_number ?? ""} />
+            <SheetRow label="Tenant" value={tenant.full_name} />
+            <SheetRow label="Due description" value={oldDues.find((d) => d.payments.some((p) => p.id === receiptOpen.id))?.description ?? receiptOpen.due_id} />
+            <SheetRow label="Original amount" value={inr(receiptOpen.amount)} />
+            <SheetRow label="Amount received" value={inr(receiptOpen.amount)} />
+            <SheetRow label="Outstanding" value={inr(receiptOpen.balance_after ?? 0)} />
+            <View style={{ marginTop: 12 }}>
+              <ClayButton variant="primary" size="lg" onPress={() => {
+                const shareText = `Receipt OD-${receiptOpen.receipt_no ?? receiptOpen.id}\nPayment date: ${formatDate(receiptOpen.paid_on ?? receiptOpen.created_at)}\nBuilding: ${building?.name ?? ""}\nFlat: ${flat?.flat_number ?? ""}\nTenant: ${tenant.full_name}\nDue: ${receiptOpen.due_id}\nOriginal amount: ${inr(receiptOpen.amount)}\nAmount received: ${inr(receiptOpen.amount)}\nOutstanding: ${inr(receiptOpen.balance_after ?? 0)}`;
+                Share.share({ message: shareText });
+              }}>
+                <ShareIcon size={16} color={colors.primaryForeground} />
+                <BtnLabel color={colors.primaryForeground}>Share</BtnLabel>
+              </ClayButton>
+            </View>
+          </View>
+        )}
       </ClaySheet>
     </ScrollView>
   );

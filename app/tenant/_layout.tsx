@@ -4,7 +4,6 @@ import {
   Modal,
   AppState,
   AppStateStatus,
-  Alert,
   Text,
 } from "react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -38,6 +37,7 @@ function OldDuesPopup() {
   const [rejectReason, setRejectReason] = useState("");
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [showRejectInput, setShowRejectInput] = useState(false);
+  const [confirmingApprove, setConfirmingApprove] = useState(false);
   const appStateRef = useRef<AppStateStatus | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -63,6 +63,7 @@ function OldDuesPopup() {
     setError(null);
     setRejectReason("");
     setShowRejectInput(false);
+    setConfirmingApprove(false);
     try {
       await db.respondOldDue({ dueId: due.id, accept: true });
       await load();
@@ -146,33 +147,40 @@ function OldDuesPopup() {
             </Text>
           )}
 
-          <View style={{ flexDirection: "row", gap: 10, marginTop: 20 }}>
-            <ClayButton
-              variant="primary"
-              size="lg"
-              disabled={saving}
-              onPress={() => {
-                Alert.alert(
-                  "Approve old due?",
-                  `Are you sure you want to approve ${inr(due!.amount)}?`,
-                  [
-                    { text: "Cancel", style: "cancel" },
-                    { text: "Approve", onPress: handleApprove },
-                  ],
-                );
-              }}
-            >
-              <Text>Approve</Text>
-            </ClayButton>
-            <ClayButton
-              variant="danger"
-              size="lg"
-              disabled={saving}
-              onPress={() => setShowRejectInput(true)}
-            >
-              <Text>Reject</Text>
-            </ClayButton>
-          </View>
+          {confirmingApprove ? (
+            <View style={{ marginTop: 16 }}>
+              <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>
+                Approve {inr(due!.amount)}?
+              </Text>
+              <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+                <ClayButton variant="ghost" size="lg" disabled={saving} onPress={() => setConfirmingApprove(false)}>
+                  <Text>Cancel</Text>
+                </ClayButton>
+                <ClayButton variant="primary" size="lg" disabled={saving} onPress={handleApprove}>
+                  <Text>Approve</Text>
+                </ClayButton>
+              </View>
+            </View>
+          ) : (
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 20 }}>
+              <ClayButton
+                variant="primary"
+                size="lg"
+                disabled={saving}
+                onPress={() => setConfirmingApprove(true)}
+              >
+                <Text>Approve</Text>
+              </ClayButton>
+              <ClayButton
+                variant="danger"
+                size="lg"
+                disabled={saving}
+                onPress={() => setShowRejectInput(true)}
+              >
+                <Text>Reject</Text>
+              </ClayButton>
+            </View>
+          )}
 
           {showRejectInput && (
             <View style={{ marginTop: 12 }}>
