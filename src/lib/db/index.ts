@@ -541,7 +541,7 @@ export async function recordOldDuePayment(input: {
 export async function listOldDuesForTenancy(tenancyId: string): Promise<OldDueWithPayments[]> {
   const { data: dues, error } = await supabase
     .from("old_dues")
-    .select("*, old_due_payments(*)")
+    .select("*, payments:old_due_payments(*)")
     .eq("tenancy_id", tenancyId)
     .order("created_at", { ascending: false });
   if (error) throw error;
@@ -577,7 +577,11 @@ export async function listMyProposedDues(authUserId: string): Promise<OldDueWith
   if (tenancy.error) throw tenancy.error;
   if (!tenancy.data) return [];
 
-  return listOldDuesForTenancy((tenancy.data as { id: string }).id);
+  return listOldDuesForTenancy((tenancy.data as { id: string }).id).then((rows) =>
+    rows.filter((d) => d.status === "proposed").sort(
+      (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
+    ),
+  );
 }
 
 export interface TenancyWithDetails extends Tenancy {

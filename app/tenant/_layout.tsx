@@ -4,7 +4,6 @@ import {
   Modal,
   AppState,
   AppStateStatus,
-  BackHandler,
   Alert,
   Text,
 } from "react-native";
@@ -33,7 +32,6 @@ function OldDuesPopup() {
   const { user } = useAuth();
   const { building } = useTenantSelf();
   const [dues, setDues] = useState<OldDueWithPayments[]>([]);
-  const [index, setIndex] = useState(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +41,7 @@ function OldDuesPopup() {
   const appStateRef = useRef<AppStateStatus | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const due = dues[index];
+  const due = dues[0];
   const hasDues = dues.length > 0;
 
   const load = useCallback(async () => {
@@ -52,44 +50,24 @@ function OldDuesPopup() {
     try {
       const rows = await db.listMyProposedDues(user.id);
       setDues(rows);
-      if (rows.length === 0) {
-        setIndex(0);
-        setShowRejectInput(false);
-      } else if (index >= rows.length) {
-        setIndex(rows.length - 1);
-      }
-      setError(null);
     } catch {
       // Loading failures do not block the app.
     } finally {
       setLoading(false);
     }
-  }, [user, index]);
-
-  const advanceOrReload = useCallback(async () => {
-    const remaining = dues.slice(index + 1);
-    if (remaining.length > 0) {
-      setIndex(index + 1);
-      setShowRejectInput(false);
-      setRejectReason("");
-    } else {
-      await load();
-      setIndex(0);
-      setShowRejectInput(false);
-      setRejectReason("");
-    }
-  }, [dues, index, load]);
+  }, [user]);
 
   const handleApprove = async () => {
     if (!due) return;
     setSaving(true);
     setError(null);
+    setRejectReason("");
+    setShowRejectInput(false);
     try {
       await db.respondOldDue({ dueId: due.id, accept: true });
-      await advanceOrReload();
+      await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to approve old due");
-      await load();
     } finally {
       setSaving(false);
     }
@@ -105,12 +83,13 @@ function OldDuesPopup() {
     setRejectError(null);
     setSaving(true);
     setError(null);
+    setRejectReason("");
+    setShowRejectInput(false);
     try {
       await db.respondOldDue({ dueId: due.id, accept: false, reason });
-      await advanceOrReload();
+      await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to reject old due");
-      await load();
     } finally {
       setSaving(false);
     }
@@ -137,12 +116,7 @@ function OldDuesPopup() {
     };
   }, [load]);
 
-  useEffect(() => {
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => true);
-    return () => { sub.remove(); };
-  }, []);
-
-  if (!hasDues || loading) return null;
+  if (!hasDues) return null;
 
   return (
     <Modal visible animationType="fade" transparent onRequestClose={() => {}}>
