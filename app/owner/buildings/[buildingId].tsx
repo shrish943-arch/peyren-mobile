@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ArrowLeft, Copy, DoorOpen, Pencil, Plus, User } from "lucide-react-native";
+import { ArrowLeft, Copy, Pencil, Plus, User } from "lucide-react-native";
 import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ClaySurface, IconWell } from "@/components/clay/clay";
 import { ClaySheet, SheetRow } from "@/components/clay/sheet";
 import { Screen } from "@/components/clay/shell";
@@ -33,6 +33,11 @@ export default function BuildingDetail() {
   const [floorNumber, setFloorNumber] = useState("");
   const [rent, setRent] = useState("");
   const [saving, setSaving] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editingFlat, setEditingFlat] = useState<Flat | null>(null);
+  const [editFlatNumber, setEditFlatNumber] = useState("");
+  const [editRent, setEditRent] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
 
   const load = useCallback(async () => {
     if (!buildingId) return;
@@ -91,6 +96,16 @@ export default function BuildingDetail() {
 
   const saveFlat = async () => {
     if (!building) return;
+    const flatNumberTrimmed = flatNumber.trim();
+    if (!flatNumberTrimmed) {
+      Alert.alert("Invalid input", "Flat number cannot be empty.");
+      return;
+    }
+    const rentValue = Number(rent);
+    if (!Number.isFinite(rentValue) || rentValue <= 0) {
+      Alert.alert("Invalid input", "Rent must be greater than 0.");
+      return;
+    }
     setSaving(true);
     try {
       const n = Math.max(1, Number(floorNumber) || 1);
@@ -98,7 +113,7 @@ export default function BuildingDetail() {
       if (!floor) {
         floor = await db.createFloor(building.id, n);
       }
-      await db.createFlat(floor.id, flatNumber.trim() || "101", Number(rent) || 20000);
+      await db.createFlat(floor.id, flatNumberTrimmed, rentValue);
       resetAddForm();
       setAddOpen(false);
       await load();
@@ -106,6 +121,38 @@ export default function BuildingDetail() {
       Alert.alert("Save failed", e instanceof Error ? e.message : "Try again");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openEditFlat = (flat: Flat) => {
+    setEditingFlat(flat);
+    setEditFlatNumber(flat.flat_number);
+    setEditRent(String(flat.rent_amount));
+    setEditOpen(true);
+  };
+
+  const saveEditFlat = async () => {
+    if (!editingFlat) return;
+    const flatNumberTrimmed = editFlatNumber.trim();
+    if (!flatNumberTrimmed) {
+      Alert.alert("Invalid input", "Flat number cannot be empty.");
+      return;
+    }
+    const rentValue = Number(editRent);
+    if (!Number.isFinite(rentValue) || rentValue < 0) {
+      Alert.alert("Invalid input", "Rent must be a non-negative number.");
+      return;
+    }
+    setEditSaving(true);
+    try {
+      await db.updateFlat(editingFlat.id, { flatNumber: flatNumberTrimmed, rentAmount: rentValue });
+      setEditOpen(false);
+      setEditingFlat(null);
+      await load();
+    } catch (e) {
+      Alert.alert("Save failed", e instanceof Error ? e.message : "Try again");
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -129,6 +176,9 @@ export default function BuildingDetail() {
 
   const presentCount = flats.filter((f) => activeTenancyForFlat(f.id)).length;
   const movedOutCount = movedOutTenancies.length;
+
+  const sheetTenancy = selected ? activeTenancyForFlat(selected.id) : null;
+  const sheetIsOccupied = Boolean(sheetTenancy);
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.background }}>
@@ -312,23 +362,21 @@ export default function BuildingDetail() {
             {selected.status === "occupied" && (
               <SheetRow label="Monthly rent" value={inr(selected.rent_amount)} />
             )}
-            <SheetRow label="Tenant" value={activeTenancyForFlat(selected.id) ? "Occupied" : "—"} />
+            <SheetRow label="Tenant" value={sheetIsOccupied ? "Occupied" : "—"} />
             <SheetRow label="Rate per unit" value={`₹${building.rate_per_unit}`} />
-            <ClayButton variant="primary" size="lg">
+            <ClayButton variant="primary" size="lg" onPress={() => openEditFlat(selected)}>
               <Pencil size={16} color={colors.primaryForeground} />
               <BtnLabel color={colors.primaryForeground}>Edit flat</BtnLabel>
             </ClayButton>
-            {activeTenancyForFlat(selected.id) ? (
-              <ClayButton size="lg">
-                <DoorOpen size={16} color={colors.foreground} />
-                <BtnLabel>Vacant</BtnLabel>
+            {sheetIsOccupied ? (
+              <ClayButton size="lg" onPress={() => {
+                setSelected(null);
+                router.push(`/owner/tenants/${sheetTenancy!.tenant_id}`);
+              }}>
+                <User size={16} color={colors.foreground} />
+                <BtnLabel>View tenant</BtnLabel>
               </ClayButton>
-            ) : (
-              <ClayButton size="lg">
-                <DoorOpen size={16} color={colors.foreground} />
-                <BtnLabel>Vacant</BtnLabel>
-              </ClayButton>
-            )}
+            ) : null}
           </View>
         ) : null}
       </ClaySheet>
@@ -347,6 +395,25 @@ export default function BuildingDetail() {
           <ClayInput label="Monthly rent (₹)" keyboardType="number-pad" placeholder="20000" value={rent} onChangeText={setRent} />
           <ClayButton variant="primary" size="lg" disabled={saving} onPress={saveFlat}>
             <BtnLabel color={colors.primaryForeground}>{saving ? "Saving…" : "Save flat"}</BtnLabel>
+          </ClayButton>
+        </View>
+      </ClaySheet>
+      <ClaySheet
+        open={editOpen}
+        onClose={() => {
+          setEditingFlat(null);
+          setEditFlatNumber("");
+          setEditRent("");
+          setEditOpen(false);
+        }}
+        title={editingFlat ? `Edit flat ${editingFlat.flat_number}` : "Edit flat"}
+        subtitle={building.name}
+      >
+        <View style={{ gap: 16 }}>
+          <ClayInput label="Flat number" placeholder="301" value={editFlatNumber} onChangeText={setEditFlatNumber} />
+          <ClayInput label="Monthly rent (₹)" keyboardType="number-pad" placeholder="20000" value={editRent} onChangeText={setEditRent} />
+          <ClayButton variant="primary" size="lg" disabled={editSaving} onPress={saveEditFlat}>
+            <BtnLabel color={colors.primaryForeground}>{editSaving ? "Saving…" : "Save flat"}</BtnLabel>
           </ClayButton>
         </View>
       </ClaySheet>

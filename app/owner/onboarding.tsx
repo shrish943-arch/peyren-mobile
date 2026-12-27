@@ -97,7 +97,7 @@ export default function OwnerOnboarding() {
         const flatCount = Number(flatsPerFloor[i]) || 0;
         for (let j = 0; j < flatCount; j++) {
           const flatNumber = `${i + 1}${String(j + 1).padStart(2, "0")}`;
-          await db.createFlat(floor.id, flatNumber, 25000);
+          await db.createFlat(floor.id, flatNumber, 0);
         }
       }
 

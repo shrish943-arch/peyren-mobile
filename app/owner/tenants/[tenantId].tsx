@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Alert, Image, Pressable, ScrollView, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ArrowLeft, Briefcase, FileText, Mail, Maximize2, MessageCircle, Phone, Receipt } from "lucide-react-native";
-import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClaySurface, IconWell } from "@/components/clay/clay";
+import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ClaySurface, IconWell } from "@/components/clay/clay";
+import { ClaySheet } from "@/components/clay/sheet";
 import { Screen } from "@/components/clay/shell";
 import { GovernmentIdViewer } from "@/components/documents/GovernmentIdViewer";
 import { InitialBaselineCard } from "@/components/tenant/InitialBaselineCard";
 import { BaselineFullScreenViewer } from "@/components/tenant/BaselineFullScreenViewer";
-import type { Bill, Building, ElectricityMeter, Flat, Tenant } from "@/data/types";
+import type { Bill, Building, ElectricityMeter, Flat, OldDueWithPayments, Tenant } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import * as db from "@/lib/db";
 import { createGovernmentIdSignedUrl, isPdfGovernmentId } from "@/lib/government-id";
@@ -33,6 +34,21 @@ export default function TenantDetail() {
   const [baselineReading, setBaselineReading] = useState<ElectricityMeter | null>(null);
   const [baselineLoading, setBaselineLoading] = useState(true);
   const [baselineFullScreenOpen, setBaselineFullScreenOpen] = useState(false);
+
+  // Old dues state
+  const [oldDues, setOldDues] = useState<OldDueWithPayments[]>([]);
+  const [oldDuesLoading, setOldDuesLoading] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addAmount, setAddAmount] = useState("");
+  const [addDescription, setAddDescription] = useState("");
+  const [addSaving, setAddSaving] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [cancelDueId, setCancelDueId] = useState<string | null>(null);
+  const [cancelSaving, setCancelSaving] = useState(false);
+  const [recordDueId, setRecordDueId] = useState<string | null>(null);
+  const [recordAmount, setRecordAmount] = useState("");
+  const [recordSaving, setRecordSaving] = useState(false);
+  const [moveOutConfirmOpen, setMoveOutConfirmOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!tenantId) return;
@@ -77,6 +93,23 @@ export default function TenantDetail() {
       } finally {
         setBaselineLoading(false);
       }
+
+      // Load old dues for the tenant's active tenancy
+      try {
+        const tenancy = await db.getActiveTenancyForTenant(t.id);
+        if (tenancy) {
+          setOldDuesLoading(true);
+          const dues = await db.listOldDuesForTenancy(tenancy.id);
+          setOldDues(dues);
+        } else {
+          setOldDues([]);
+        }
+      } catch (e) {
+        if (__DEV__) console.warn(e);
+        setOldDues([]);
+      } finally {
+        setOldDuesLoading(false);
+      }
     } catch (e) {
       if (__DEV__) console.warn(e);
     } finally {
@@ -91,6 +124,165 @@ export default function TenantDetail() {
 
   const openGovernmentId = () => {
     if (govtIdUrl) setViewerOpen(true);
+  };
+
+  // ── Old dues helpers ─────────────────────────────────────
+
+  const oldDuesBalance = useMemo(
+    () =>
+      oldDues
+        .filter((d) => d.status === "accepted")
+        .reduce((a, d) => a + d.amount - d.amount_paid, 0),
+    [oldDues],
+  );
+
+  const proposedCount = useMemo(
+    () => oldDues.filter((d) => d.status === "proposed").length,
+    [oldDues],
+  );
+
+  const hasBlockingDues = oldDuesBalance > 0 || proposedCount > 0;
+
+  const handleAddOldDue = async () => {
+    if (!tenant) return;
+    const amount = Number(addAmount);
+    const description = addDescription.trim();
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setAddError("Enter a valid amount greater than 0.");
+      return;
+    }
+    if (description.length < 3) {
+      setAddError("Description must be at least 3 characters.");
+      return;
+    }
+    const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+    if (!tenancy) {
+      setAddError("No active tenancy for this tenant.");
+      return;
+    }
+    setAddError(null);
+    setAddSaving(true);
+    try {
+      await db.proposeOldDue({ tenancyId: tenancy.id, amount, description });
+      setAddAmount("");
+      setAddDescription("");
+      setAddOpen(false);
+      const dues = await db.listOldDuesForTenancy(tenancy.id);
+      setOldDues(dues);
+    } catch (e) {
+      setAddError(e instanceof Error ? e.message : "Failed to add old due.");
+    } finally {
+      setAddSaving(false);
+    }
+  };
+
+  const handleCancelOldDue = async (dueId: string) => {
+    if (!tenant) return;
+    setCancelDueId(dueId);
+    setCancelSaving(true);
+    try {
+      await db.cancelOldDue(dueId);
+      const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+      if (tenancy) {
+        const dues = await db.listOldDuesForTenancy(tenancy.id);
+        setOldDues(dues);
+      }
+    } catch (e) {
+      Alert.alert("Cancel failed", e instanceof Error ? e.message : "Try again");
+    } finally {
+      setCancelSaving(false);
+      setCancelDueId(null);
+    }
+  };
+
+  const handleRecordPayment = async (dueId: string) => {
+    if (!tenant) return;
+    const due = oldDues.find((d) => d.id === dueId);
+    if (!due) return;
+    const amount = Number(recordAmount);
+    const balance = due.amount - due.amount_paid;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setAddError("Enter a valid amount greater than 0.");
+      return;
+    }
+    if (amount > balance) {
+      setAddError(`Amount cannot exceed the balance of ${inr(balance)}.`);
+      return;
+    }
+    setRecordDueId(dueId);
+    setRecordSaving(true);
+    try {
+      await db.recordOldDuePayment({ dueId, amount });
+      const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+      if (tenancy) {
+        const dues = await db.listOldDuesForTenancy(tenancy.id);
+        setOldDues(dues);
+      }
+    } catch (e) {
+      Alert.alert("Record payment failed", e instanceof Error ? e.message : "Try again");
+    } finally {
+      setRecordSaving(false);
+      setRecordDueId(null);
+      setRecordAmount("");
+    }
+  };
+
+  const handleRequestMoveOut = async () => {
+    if (!tenant) return;
+    if (hasBlockingDues) {
+      setMoveOutConfirmOpen(true);
+      return;
+    }
+    // No blocking dues; proceed directly.
+    const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+    if (!tenancy) {
+      Alert.alert("No active tenancy", "Could not find an active tenancy for this tenant.");
+      return;
+    }
+    const moveOutRequest = await db.pendingMoveOutForAuth(tenant.auth_user_id);
+    if (!moveOutRequest) {
+      Alert.alert("No move-out request", "Could not find a pending move-out request for this tenant.");
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    try {
+      await db.ownerMoveOutTenancy({
+        tenancyId: tenancy.id,
+        moveOutDate: today,
+        joinRequestId: moveOutRequest.id,
+      });
+      await load();
+      router.push("/owner/requests");
+    } catch (e) {
+      Alert.alert("Move-out failed", e instanceof Error ? e.message : "Try again");
+    }
+  };
+
+  const handleConfirmMoveOut = async () => {
+    if (!tenant) return;
+    setMoveOutConfirmOpen(false);
+    const tenancy = await db.getActiveTenancyForTenant(tenant.id);
+    if (!tenancy) {
+      Alert.alert("No active tenancy", "Could not find an active tenancy for this tenant.");
+      return;
+    }
+    const moveOutRequest = await db.pendingMoveOutForAuth(tenant.auth_user_id);
+    if (!moveOutRequest) {
+      Alert.alert("No move-out request", "Could not find a pending move-out request for this tenant.");
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    try {
+      await db.ownerMoveOutTenancy({
+        tenancyId: tenancy.id,
+        moveOutDate: today,
+        joinRequestId: moveOutRequest.id,
+      });
+      await load();
+      router.push("/owner/requests");
+    } catch (e) {
+      Alert.alert("Move-out failed", e instanceof Error ? e.message : "Try again");
+    }
   };
 
   if (loading) {
@@ -242,6 +434,139 @@ export default function TenantDetail() {
             </View>
           </ClayCard>
         ))}
+
+        {/* Old dues section */}
+        <ClayCard style={{ marginTop: 16, gap: 12 }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
+            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Old dues</Text>
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 18, color: colors.primary }}>
+              {inr(oldDuesBalance)}
+            </Text>
+          </View>
+          {oldDuesLoading ? (
+            <View style={{ alignItems: "center", gap: 8, paddingVertical: 20 }}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>Loading old dues…</Text>
+            </View>
+          ) : oldDues.length === 0 ? (
+            <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground, textAlign: "center" }}>
+              No old dues
+            </Text>
+          ) : (
+            oldDues.map((due) => (
+              <ClayCard key={due.id} style={{ gap: 10 }}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                  <View>
+                    <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{due.description}</Text>
+                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}>
+                      {formatDate(due.created_at)}
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>
+                      {inr(due.amount - due.amount_paid)} / {inr(due.amount)}
+                    </Text>
+                    <ClayBadge
+                      tone={
+                        due.status === "accepted"
+                          ? "success"
+                          : due.status === "rejected"
+                            ? "danger"
+                            : due.status === "cancelled"
+                              ? "default"
+                              : "warning"
+                      }
+                    >
+                      {due.status}
+                    </ClayBadge>
+                  </View>
+                </View>
+                <View style={{ flexDirection: "row", gap: 10, marginTop: 6 }}>
+                  <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground }}>
+                    Paid: {inr(due.amount_paid)}
+                  </Text>
+                  {due.reject_reason && (
+                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.destructive }}>
+                      Rejected: {due.reject_reason}
+                    </Text>
+                  )}
+                </View>
+                {due.payments.length > 0 && (
+                  <View style={{ marginTop: 6 }}>
+                    <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground }}>
+                      Payments: {due.payments.map((p) => inr(p.amount)).join(" + ")}
+                    </Text>
+                  </View>
+                )}
+                <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+                  {((due.status === "proposed" || due.status === "accepted") && due.amount_paid === 0) && (
+                    <ClayButton
+                      variant="danger"
+                      size="sm"
+                      disabled={cancelSaving || cancelDueId === due.id}
+                      onPress={() => {
+                        Alert.alert(
+                          "Cancel old due?",
+                          "Are you sure you want to cancel this old due?",
+                          [
+                            { text: "No", style: "cancel" },
+                            {
+                              text: "Yes, cancel",
+                              onPress: () => handleCancelOldDue(due.id),
+                            },
+                          ],
+                        );
+                      }}
+                    >
+                      <BtnLabel color={colors.destructive}>Cancel</BtnLabel>
+                    </ClayButton>
+                  )}
+                  {due.status === "accepted" && due.amount - due.amount_paid > 0 && (
+                    <ClayButton
+                      variant="primary"
+                      size="sm"
+                      disabled={recordSaving || recordDueId === due.id}
+                      onPress={() => {
+                        setRecordDueId(due.id);
+                        setRecordAmount("");
+                        setAddError(null);
+                      }}
+                    >
+                      <BtnLabel color={colors.primaryForeground}>Record payment</BtnLabel>
+                    </ClayButton>
+                  )}
+                </View>
+              </ClayCard>
+            ))
+          )}
+          {tenant.flat_id && (
+            <ClayButton
+              variant="primary"
+              size="lg"
+              disabled={addSaving}
+              onPress={() => {
+                setAddOpen(true);
+                setAddAmount("");
+                setAddDescription("");
+                setAddError(null);
+              }}
+            >
+              <BtnLabel color={colors.primaryForeground}>{addSaving ? "Adding…" : "Add old dues"}</BtnLabel>
+            </ClayButton>
+          )}
+          {!tenant.flat_id && (
+            <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground, textAlign: "center" }}>
+              Add old dues once the tenant has an active flat.
+            </Text>
+          )}
+        </ClayCard>
+
+        <ClayButton variant="primary" size="lg" onPress={handleRequestMoveOut}>
+          <MessageCircle size={18} color={colors.primaryForeground} />
+          <BtnLabel color={colors.primaryForeground}>
+            {hasBlockingDues ? "Request move-out (dues remain)" : "Request move-out"}
+          </BtnLabel>
+        </ClayButton>
         <ClayButton variant="primary" size="lg" onPress={() => router.push("/owner/messages")}>
           <MessageCircle size={18} color={colors.primaryForeground} />
           <BtnLabel color={colors.primaryForeground}>Message {tenant.full_name.split(" ")[0]}</BtnLabel>
@@ -260,6 +585,112 @@ export default function TenantDetail() {
         photoUrl={baselineReading?.reading_photo_url ?? null}
         reading={baselineReading}
       />
+
+      {/* Add old dues modal */}
+      <ClaySheet
+        open={addOpen}
+        onClose={() => {
+          setAddOpen(false);
+          setAddAmount("");
+          setAddDescription("");
+          setAddError(null);
+        }}
+        title="Add old due"
+        subtitle="Money owed from before monthly billing started in Peyren"
+      >
+        <View style={{ gap: 14 }}>
+          <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 13, color: colors.destructive }}>
+            Only add money owed from before monthly billing started in Peyren.
+          </Text>
+          <ClayInput
+            label="Amount (₹)"
+            keyboardType="decimal-pad"
+            placeholder="20000"
+            value={addAmount}
+            onChangeText={setAddAmount}
+          />
+          <ClayInput
+            label="Description"
+            placeholder="Rent for October and November"
+            value={addDescription}
+            onChangeText={setAddDescription}
+          />
+          {addError && (
+            <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.destructive, marginTop: 4 }}>
+              {addError}
+            </Text>
+          )}
+          <ClayButton
+            variant="primary"
+            size="lg"
+            disabled={addSaving}
+            onPress={handleAddOldDue}
+          >
+            <BtnLabel color={colors.primaryForeground}>{addSaving ? "Adding…" : "Add old due"}</BtnLabel>
+          </ClayButton>
+        </View>
+      </ClaySheet>
+
+      {/* Record payment modal */}
+      <ClaySheet
+        open={Boolean(recordDueId)}
+        onClose={() => {
+          setRecordDueId(null);
+          setRecordAmount("");
+          setAddError(null);
+        }}
+        title="Record payment"
+        subtitle="Payment toward an accepted old due"
+      >
+        <View style={{ gap: 14 }}>
+          <ClayInput
+            label="Amount (₹)"
+            keyboardType="decimal-pad"
+            placeholder="0"
+            value={recordAmount}
+            onChangeText={setRecordAmount}
+          />
+          {addError && (
+            <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.destructive, marginTop: 4 }}>
+              {addError}
+            </Text>
+          )}
+          <ClayButton
+            variant="primary"
+            size="lg"
+            disabled={recordSaving}
+            onPress={() => handleRecordPayment(recordDueId!)}
+          >
+            <BtnLabel color={colors.primaryForeground}>{recordSaving ? "Recording…" : "Record payment"}</BtnLabel>
+          </ClayButton>
+        </View>
+      </ClaySheet>
+
+      {/* Move-out confirmation modal */}
+      <ClaySheet
+        open={moveOutConfirmOpen}
+        onClose={() => setMoveOutConfirmOpen(false)}
+        title="Move-out with outstanding dues"
+        subtitle="This tenant still has unpaid or proposed old dues."
+      >
+        <View style={{ gap: 14 }}>
+          <Text style={{ fontFamily: "Nunito_500Medium", color: colors.foreground }}>
+            Accepted balance: {inr(oldDuesBalance)}{" "}
+            {proposedCount > 0 ? `· ${proposedCount} proposed due(s) pending` : ""}
+          </Text>
+          <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>
+            Proceeding will mark the tenancy as moved out. Old dues will remain on record.
+          </Text>
+          <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+            <ClayButton variant="ghost" size="lg" onPress={() => setMoveOutConfirmOpen(false)}>
+              <BtnLabel>Go back</BtnLabel>
+            </ClayButton>
+            <ClayButton variant="danger" size="lg" onPress={handleConfirmMoveOut}>
+              <BtnLabel color={colors.destructive}>Continue move-out</BtnLabel>
+            </ClayButton>
+          </View>
+        </View>
+      </ClaySheet>
     </ScrollView>
   );
 }

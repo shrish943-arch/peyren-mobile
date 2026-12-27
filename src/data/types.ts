@@ -9,6 +9,7 @@ export type FlatStatus = "vacant" | "occupied";
 export type JoinRequestStatus = "pending" | "approved" | "rejected";
 export type BillStatus = "pending" | "paid";
 export type PaymentMethod = "manual" | "razorpay";
+export type OldDueStatus = "proposed" | "accepted" | "rejected" | "cancelled";
 export type ReadingType = "initial" | "monthly";
 export type ReadingStatus = "submitted" | "missed" | "corrected";
 export type CorrectionStatus = "pending" | "submitted" | "approved" | "rejected";
@@ -107,6 +108,8 @@ export interface Tenancy {
 export interface OwnerApproveJoinRequestResult {
   tenant_id: string;
   tenancy_id: string;
+  success?: boolean;
+  error?: string;
 }
 
 export interface OwnerMoveOutTenancyResult {
@@ -192,6 +195,31 @@ export interface Message {
   is_broadcast: boolean;
   is_read: boolean;
   created_at: string;
+}
+
+/** Old dues: money owed from before the tenant joined Peyren. */
+export interface OldDue {
+  id: string;
+  tenancy_id: string;
+  amount: number;
+  description: string;
+  status: OldDueStatus;
+  reject_reason: string | null;
+  amount_paid: number;
+  created_at: string;
+  responded_at: string | null;
+  cancelled_at: string | null;
+}
+
+export interface OldDuePayment {
+  id: string;
+  due_id: string;
+  amount: number;
+  created_at: string;
+}
+
+export interface OldDueWithPayments extends OldDue {
+  payments: OldDuePayment[];
 }
 
 /** Announcement (building-specific, one-way broadcast from owner to tenants). */

@@ -83,8 +83,8 @@ export default function BuildingsScreen() {
         rate_per_unit: Number(rate) || 9.5,
       });
       const floor = await db.createFloor(building.id, 1);
-      await db.createFlat(floor.id, "101", 25000);
-      await db.createFlat(floor.id, "102", 25000);
+      await db.createFlat(floor.id, "101", 0);
+      await db.createFlat(floor.id, "102", 0);
       resetForm();
       setAddOpen(false);
       await load();

@@ -4,11 +4,11 @@ import { Download, Receipt, AlertCircle, Zap, Edit3 } from "lucide-react-native"
 import { BtnLabel, ClayBadge, ClayButton, ClayCard, ClayInput, ClaySurface, IconWell, ScreenTitle } from "@/components/clay/clay";
 import { ClaySheet, SheetRow } from "@/components/clay/sheet";
 import { Screen, TopBar } from "@/components/clay/shell";
-import type { Bill } from "@/data/types";
+import type { Bill, OldDueWithPayments } from "@/data/types";
 import { useAppState } from "@/lib/app-state";
 import * as db from "@/lib/db";
 import { useTenantSelf } from "@/lib/flow-gates";
-import { inr, monthLabel } from "@/lib/format";
+import { inr, monthLabel, formatDate } from "@/lib/format";
 import { MeterPhotoPicker } from "@/components/tenant/MeterPhotoPicker";
 import type { MeterPhoto } from "@/lib/meter-photo";
 import { discardMeterPhoto, uploadMeterPhoto } from "@/lib/meter-photo";
@@ -17,6 +17,7 @@ export default function BillsScreen() {
   const { colors } = useAppState();
   const { tenant, flat, building, loading: tenantLoading } = useTenantSelf();
   const [mine, setMine] = useState<Bill[]>([]);
+  const [oldDues, setOldDues] = useState<OldDueWithPayments[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Bill | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -34,7 +35,12 @@ export default function BillsScreen() {
     if (!isRefresh) setLoading(true);
     try {
       const tenancy = await db.getActiveTenancyForTenant(tenant.id);
-      setMine(tenancy ? await db.getTenancyBills(tenancy.id) : []);
+      const [mine, dues] = await Promise.all([
+        tenancy ? db.getTenancyBills(tenancy.id) : [],
+        tenancy ? db.listOldDuesForTenancy(tenancy.id) : [],
+      ]);
+      setMine(mine);
+      setOldDues(dues);
     } catch (e) {
       if (__DEV__) console.warn(e);
     } finally {
@@ -53,6 +59,9 @@ export default function BillsScreen() {
   }, [load]);
 
   const outstanding = mine.filter((b) => b.status === "pending").reduce((a, b) => a + b.total_amount, 0);
+  const oldDuesBalance = oldDues
+    .filter((d) => d.status === "accepted")
+    .reduce((a, d) => a + d.amount - d.amount_paid, 0);
   const liveSelected = selected ? mine.find((b) => b.id === selected.id) ?? selected : null;
 
   const submitCorrectedReading = async () => {
@@ -163,6 +172,60 @@ export default function BillsScreen() {
             </ClayCard>
           </Pressable>
         ))}
+        {/* Old dues - separate from monthly bills */}
+        <ClayCard style={{ marginBottom: 16 }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline", marginBottom: 12 }}>
+            <Text style={{ fontFamily: "Baloo2_800ExtraBold", fontSize: 16, color: colors.foreground }}>Old dues</Text>
+            <Text style={{ fontFamily: "Nunito_800ExtraBold", fontSize: 18, color: colors.primary }}>
+              {inr(oldDuesBalance)}
+            </Text>
+          </View>
+          {oldDues.length === 0 ? (
+            <Text style={{ fontFamily: "Nunito_500Medium", color: colors.mutedForeground }}>
+              No old dues
+            </Text>
+          ) : (
+            oldDues.map((due) => (
+              <Pressable key={due.id} style={{ marginBottom: 12 }}>
+                <ClayCard>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                    <View>
+                      <Text style={{ fontFamily: "Nunito_800ExtraBold", color: colors.foreground }}>{due.description}</Text>
+                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: colors.mutedForeground, marginTop: 2 }}>
+                        {formatDate(due.created_at)}
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: "flex-end" }}>
+                      <Text style={{ fontFamily: "Baloo2_800ExtraBold", color: colors.foreground }}>
+                        {inr(due.amount - due.amount_paid)}
+                      </Text>
+                      <ClayBadge
+                        tone={
+                          due.status === "accepted"
+                            ? "success"
+                            : due.status === "rejected"
+                              ? "danger"
+                              : due.status === "cancelled"
+                                ? "default"
+                                : "warning"
+                        }
+                      >
+                        {due.status}
+                      </ClayBadge>
+                    </View>
+                  </View>
+                  {due.payments.length > 0 && (
+                    <View style={{ marginTop: 8 }}>
+                      <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 11, color: colors.mutedForeground }}>
+                        Payments: {due.payments.map((p) => inr(p.amount)).join(" + ")}
+                      </Text>
+                    </View>
+                  )}
+                </ClayCard>
+              </Pressable>
+            ))
+          )}
+        </ClayCard>
       </Screen>
       <ClaySheet
         open={Boolean(liveSelected)}

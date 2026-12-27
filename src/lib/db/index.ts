@@ -20,6 +20,10 @@ import type {
   HelpSessionWithLastMessage,
   JoinRequest,
   Message,
+  OldDue,
+  OldDuePayment,
+  OldDueWithPayments,
+  OldDueStatus,
   OwnerApproveJoinRequestResult,
   OwnerMoveOutTenancyResult,
   Plan,
@@ -132,6 +136,17 @@ export async function createFlat(floorId: string, flatNumber: string, rentAmount
   const { data, error } = await supabase
     .from("flats")
     .insert({ floor_id: floorId, flat_number: flatNumber, rent_amount: rentAmount, status: "vacant" })
+    .select("*")
+    .single();
+  if (error) throw error;
+  return data as Flat;
+}
+
+export async function updateFlat(flatId: string, updates: { flatNumber: string; rentAmount: number }) {
+  const { data, error } = await supabase
+    .from("flats")
+    .update({ flat_number: updates.flatNumber, rent_amount: updates.rentAmount })
+    .eq("id", flatId)
     .select("*")
     .single();
   if (error) throw error;
@@ -466,6 +481,103 @@ export async function getTenancyBills(tenancyId: string) {
     .order("month", { ascending: false });
   if (error) throw error;
   return (data ?? []) as Bill[];
+}
+
+// ── Old dues ───────────────────────────────────────────────
+
+export interface ProposeOldDueResult {
+  id: string;
+  tenancy_id: string;
+  amount: number;
+  description: string;
+  status: OldDueStatus;
+  created_at: string;
+}
+
+export async function proposeOldDue(input: {
+  tenancyId: string;
+  amount: number;
+  description: string;
+}): Promise<ProposeOldDueResult> {
+  const { data, error } = await supabase.rpc("propose_old_due", {
+    p_tenancy_id: input.tenancyId,
+    p_amount: input.amount,
+    p_description: input.description,
+  });
+  if (error) throw error;
+  return data as ProposeOldDueResult;
+}
+
+export async function respondOldDue(input: {
+  dueId: string;
+  accept: boolean;
+  reason?: string | null;
+}): Promise<void> {
+  const { error } = await supabase.rpc("respond_old_due", {
+    p_due_id: input.dueId,
+    p_accept: input.accept,
+    p_reason: input.reason ?? null,
+  });
+  if (error) throw error;
+}
+
+export async function cancelOldDue(dueId: string): Promise<void> {
+  const { error } = await supabase.rpc("cancel_old_due", { p_due_id: dueId });
+  if (error) throw error;
+}
+
+export async function recordOldDuePayment(input: {
+  dueId: string;
+  amount: number;
+}): Promise<void> {
+  const { error } = await supabase.rpc("record_old_due_payment", {
+    p_due_id: input.dueId,
+    p_amount: input.amount,
+  });
+  if (error) throw error;
+}
+
+/** List old dues with their payments for a tenancy, newest first. */
+export async function listOldDuesForTenancy(tenancyId: string): Promise<OldDueWithPayments[]> {
+  const { data: dues, error } = await supabase
+    .from("old_dues")
+    .select("*, old_due_payments(*)")
+    .eq("tenancy_id", tenancyId)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  const rows = (dues ?? []) as unknown as OldDueWithPayments[];
+  return rows.map((r) => ({
+    ...r,
+    payments: (r.payments ?? []).sort(
+      (a: OldDuePayment, b: OldDuePayment) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    ),
+  }));
+}
+
+/** List the logged-in tenant's proposed (pending) old dues across their active tenancy. */
+export async function listMyProposedDues(authUserId: string): Promise<OldDueWithPayments[]> {
+  const tenant = await supabase
+    .from("tenants")
+    .select("id")
+    .eq("auth_user_id", authUserId)
+    .eq("status", "active")
+    .not("flat_id", "is", null)
+    .maybeSingle();
+  if (tenant.error) throw tenant.error;
+  if (!tenant.data) return [];
+
+  const tenancy = await supabase
+    .from("tenancies")
+    .select("id")
+    .eq("tenant_id", (tenant.data as { id: string }).id)
+    .eq("status", "active")
+    .is("move_out_date", null)
+    .maybeSingle();
+  if (tenancy.error) throw tenancy.error;
+  if (!tenancy.data) return [];
+
+  return listOldDuesForTenancy((tenancy.data as { id: string }).id);
 }
 
 export interface TenancyWithDetails extends Tenancy {

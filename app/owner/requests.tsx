@@ -395,15 +395,12 @@ export default function RequestsScreen() {
                         key={flat.id}
                         onPress={() => {
                           setAssignFlatId(flat.id);
-                          setAssignRent(String(flat.rent_amount ?? ""));
+                          setAssignRent("");
                         }}
                       >
                         <ClaySurface surface={active ? "primary" : "inset"} radius={16} style={{ padding: 12 }}>
                           <Text style={{ fontFamily: "Nunito_800ExtraBold", color: active ? colors.primaryForeground : colors.foreground }}>
                             Flat {flat.flat_number}
-                          </Text>
-                          <Text style={{ fontFamily: "Nunito_500Medium", fontSize: 12, color: active ? colors.primaryForeground : colors.mutedForeground }}>
-                            {inr(flat.rent_amount)} / month
                           </Text>
                         </ClaySurface>
                       </Pressable>
@@ -418,6 +415,7 @@ export default function RequestsScreen() {
               <ClayInput
                 label="3 · Monthly rent (₹)"
                 keyboardType="number-pad"
+                placeholder="25000"
                 value={assignRent}
                 onChangeText={setAssignRent}
               />
@@ -440,12 +438,17 @@ export default function RequestsScreen() {
                 setApproving(true);
                 try {
                   const rent = Number(assignRent);
-                  await db.ownerApproveJoinRequest({
+                  const result = await db.ownerApproveJoinRequest({
                     joinRequestId: selected.id,
                     flatId: assignFlatId,
                     moveInDate: moveInDate,
                     rentAmount: rent,
                   });
+                  if (!result.success) {
+                    Alert.alert("Approve failed", result.error ?? "Unknown error");
+                    setApproving(false);
+                    return;
+                  }
                   setSelected(null);
                   setMoveInDate("");
                   await load();
