@@ -173,7 +173,6 @@ export default function BillingScreen() {
       return;
     }
     const paidOnIso = `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
-    setRecordDueId(null);
     setRecordConfirmOpen(true);
   };
 
@@ -756,6 +755,7 @@ export default function BillingScreen() {
           <View style={{ gap: 14 }}>
             <SheetRow label="Amount received" value={inr(Number(recordAmount))} />
             <SheetRow label="Date of payment" value={recordDate} />
+            {recordError && <SheetRow label="Error" value={recordError} />}
             <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
               <ClayButton variant="ghost" size="lg" style={{ flex: 1 }} onPress={() => setRecordConfirmOpen(false)}>
                 <BtnLabel>Go back</BtnLabel>
